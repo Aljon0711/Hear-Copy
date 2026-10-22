@@ -61,8 +61,8 @@ function Dashboard() {
   };
 
   return (
-    <div className="min-h-screen">
-      <header className="glass border-b border-border">
+    <div className="h-dvh flex flex-col overflow-hidden">
+      <header className="glass border-b border-border shrink-0">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
           <Link to="/dashboard" className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-xl bg-brand text-brand-foreground flex items-center justify-center"><Megaphone className="h-5 w-5" /></div>
@@ -76,8 +76,8 @@ function Dashboard() {
         </div>
       </header>
 
-      <div className="max-w-7xl mx-auto px-6 py-8 flex gap-8">
-        <aside className="hidden md:block w-48 shrink-0 space-y-1 pt-14">
+      <div className="w-full max-w-7xl mx-auto px-6 flex gap-8 flex-1 min-h-0 overflow-hidden">
+        <aside className="hidden md:flex flex-col w-48 shrink-0 py-8 space-y-1 overflow-hidden">
           {tabs[me.role].map((t) => (
             <button key={t.id} onClick={() => setTab(t.id)}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${tab === t.id ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:bg-card/60"}`}>
@@ -86,13 +86,12 @@ function Dashboard() {
           ))}
         </aside>
 
-        <main className="flex-1 min-w-0">
+        <main className="flex-1 min-w-0 py-8 overflow-y-auto overscroll-contain">
           <h1 className="text-2xl font-semibold mb-6">{greet()} {me.name.split(" ")[0]}!</h1>
           <div className="md:hidden flex gap-2 overflow-x-auto mb-4">
             {tabs[me.role].map((t) => <button key={t.id} onClick={() => setTab(t.id)} className={tab === t.id ? btn : btnGhost}>{t.label}</button>)}
           </div>
-          <div className="grid lg:grid-cols-[1fr_280px] gap-5">
-            <div className="space-y-5 min-w-0">
+          <div className="space-y-5 min-w-0">
               <div className="grid sm:grid-cols-3 gap-5">
                 {stats[me.role].map(([l, v, I, bg]) => (
                   <div key={l} className="card-soft p-5">
