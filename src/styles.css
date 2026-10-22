@@ -38,6 +38,7 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-public-surface: var(--public-surface);
 }
 
 :root {
@@ -71,6 +72,8 @@
   --ring: oklch(0.6 0.19 258);
   --gradient-app: linear-gradient(180deg, oklch(0.95 0.02 265) 0%, oklch(0.88 0.05 262) 60%, oklch(0.74 0.11 262) 100%);
   --shadow-card: 0 8px 30px -12px oklch(0.4 0.1 262 / 0.25);
+  --public-surface: oklch(0.985 0.002 250);
+  --hero-wash: linear-gradient(90deg, oklch(0.985 0.002 250 / 0.97) 0%, oklch(0.985 0.002 250 / 0.88) 28%, oklch(0.985 0.002 250 / 0.05) 65%);
 }
 
 @layer base {
@@ -92,4 +95,12 @@
 @utility glass {
   background: oklch(1 0 0 / 0.6);
   backdrop-filter: blur(14px);
+}
+
+.public-page { letter-spacing: 0; }
+.workplace-hero { min-height: 580px; }
+.hero-wash { background: var(--hero-wash); }
+@media (max-width: 640px) {
+  .workplace-hero { min-height: 600px; }
+  .hero-wash { background: color-mix(in oklab, var(--public-surface) 88%, transparent); }
 }

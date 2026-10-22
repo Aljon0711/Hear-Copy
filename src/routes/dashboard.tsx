@@ -12,6 +12,8 @@ export const Route = createFileRoute("/dashboard")({
       { name: "description", content: "Manage whistleblower reports, NTEs and NODs." },
       { property: "og:title", content: "Dashboard — Whistle" },
       { property: "og:description", content: "Manage whistleblower reports, NTEs and NODs." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   component: Dashboard,
