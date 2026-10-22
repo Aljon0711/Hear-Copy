@@ -4,6 +4,9 @@ import {
   Megaphone, LogOut, Search, FileText, Clock, Users, Plus, Inbox, ShieldCheck, CheckCircle2, X, UserPlus, LayoutGrid,
 } from "lucide-react";
 import { useStore, nextCode, patchCase, stamp, type Case, type DocKind, type Role } from "@/lib/store";
+import { Button } from "@/components/ui/button";
+import { CaseChat } from "@/components/case-chat";
+import { canFileReport, canDraftNTE, canDraftNOD, visibleDocuments, reportCategories } from "@/lib/workflow";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -43,8 +46,8 @@ function Dashboard() {
 
   const tabs: Record<Role, { id: string; label: string; icon: typeof Inbox }[]> = {
     admin: [{ id: "home", label: "Overview", icon: LayoutGrid }, { id: "invite", label: "Invite HR", icon: UserPlus }],
-    hr: [{ id: "home", label: "All reports", icon: LayoutGrid }],
-    employee: [{ id: "home", label: "My reports", icon: LayoutGrid }, { id: "new", label: "File a report", icon: Plus }, { id: "search", label: "Track by code", icon: Search }, { id: "notices", label: "Notices to me", icon: Inbox }],
+    hr: [{ id: "home", label: "Dashboard", icon: LayoutGrid }, { id: "review", label: "Review reports", icon: FileText }, { id: "new", label: "File a report", icon: Plus }, { id: "search", label: "Track by code", icon: Search }, { id: "notices", label: "Notices to me", icon: Inbox }],
+    employee: [{ id: "home", label: "Dashboard", icon: LayoutGrid }, { id: "new", label: "File a report", icon: Plus }, { id: "search", label: "Track by code", icon: Search }, { id: "notices", label: "Notices to me", icon: Inbox }],
     approver: [{ id: "home", label: "Approval queue", icon: LayoutGrid }],
   };
 
@@ -103,18 +106,18 @@ function Dashboard() {
               </div>
               <div className="card-soft p-6">
                 {me.role === "admin" && (tab === "invite" ? <InviteHR /> : <UsersList />)}
-                {me.role === "hr" && <CaseList title="All reports" cases={cases} onOpen={setOpen} showNames />}
                 {me.role === "approver" && <ApproverQueue onOpen={setOpen} />}
-                {me.role === "employee" && (
+                {canFileReport(me) && (
                   tab === "new" ? <NewReport onDone={(code) => { setTab("home"); setOpen(code); }} /> :
                   tab === "search" ? <TrackCode onOpen={setOpen} /> :
                   tab === "notices" ? <CaseList title="Notices addressed to me" cases={cases.filter((c) => c.accusedId === me.id && c.docs.some((d) => d.status === "approved"))} onOpen={setOpen} /> :
-                  <CaseList title="My reports" cases={cases.filter((c) => c.reporterId === me.id)} onOpen={setOpen} showAccused />
+                  me.role === "hr" ? <CaseList title={tab === "review" ? "Reports for review" : "Dashboard"} cases={cases} onOpen={setOpen} showNames /> :
+                  <CaseList title="Dashboard" cases={cases.filter((c) => c.reporterId === me.id)} onOpen={setOpen} showAccused />
                 )}
               </div>
             </div>
             <aside className="space-y-5">
-              {me.role === "employee" && <button className={`${btn} w-full py-3`} onClick={() => setTab("new")}><Plus className="h-4 w-4" />File a report</button>}
+              {canFileReport(me) && <Button className="h-12 w-full" onClick={() => setTab("new")}><Plus className="h-4 w-4" />File a report</Button>}
               {me.role === "admin" && <button className={`${btn} w-full py-3`} onClick={() => setTab("invite")}><UserPlus className="h-4 w-4" />Invite HR</button>}
               <div className="card-soft p-5">
                 <div className="font-semibold mb-3">Recent activity</div>
@@ -166,12 +169,19 @@ function NewReport({ onDone }: { onDone: (code: string) => void }) {
   const s = useStore();
   const [accused, setAccused] = useState("");
   const [category, setCategory] = useState("Fraud");
+  const [subcategory, setSubcategory] = useState("Expense claims");
+  const [incidentDate, setIncidentDate] = useState("");
+  const [incidentLocation, setIncidentLocation] = useState("");
   const [desc, setDesc] = useState("");
   const [anon, setAnon] = useState(true);
-  const others = s.users.filter((u) => u.id !== s.me!.id && u.role === "employee");
+  const me = s.me;
+  if (!me || !canFileReport(me)) return null;
+  const others = s.users.filter((u) => u.id !== me.id && (u.role === "employee" || u.role === "hr"));
+  const valid = Boolean(accused && subcategory && incidentDate && incidentLocation.trim() && desc.trim().length >= 10);
   const submit = () => {
+    if (!valid) return;
     const code = nextCode(s.cases);
-    s.update((db) => ({ ...db, cases: [...db.cases, { code, reporterId: s.me!.id, accusedId: accused, category, description: desc.trim().slice(0, 2000), anonymous: anon, status: "Pending Approval", createdAt: stamp(), docs: [], log: [{ at: stamp(), text: "Report filed" }] }] }));
+    s.update((db) => ({ ...db, cases: [...db.cases, { code, reporterId: me.id, accusedId: accused, category, subcategory, incidentDate, incidentLocation: incidentLocation.trim(), description: desc.trim().slice(0, 2000), anonymous: anon, status: "Pending Approval", createdAt: stamp(), docs: [], log: [{ at: stamp(), text: "Report filed" }] }] }));
     onDone(code);
   };
   return (
@@ -184,15 +194,17 @@ function NewReport({ onDone }: { onDone: (code: string) => void }) {
         </select>
       </label>
       <label className="block text-sm font-medium">Category
-        <select className={`${input} mt-1`} value={category} onChange={(e) => setCategory(e.target.value)}>
-          {["Fraud", "Harassment", "Theft", "Safety violation", "Conflict of interest", "Other"].map((c) => <option key={c}>{c}</option>)}
+        <select className={`${input} mt-1`} value={category} onChange={(e) => { setCategory(e.target.value); setSubcategory(reportCategories[e.target.value]?.[0] ?? ""); }}>
+          {Object.keys(reportCategories).map((c) => <option key={c}>{c}</option>)}
         </select>
       </label>
+      <label className="block text-sm font-medium">Subcategory<select className={`${input} mt-1`} value={subcategory} onChange={e => setSubcategory(e.target.value)}>{reportCategories[category]?.map(item => <option key={item}>{item}</option>)}</select></label>
+      <div className="grid gap-4 sm:grid-cols-2"><label className="block text-sm font-medium">Incident date<input type="date" className={`${input} mt-1`} value={incidentDate} onChange={e => setIncidentDate(e.target.value)} /></label><label className="block text-sm font-medium">Incident location<input className={`${input} mt-1`} maxLength={200} value={incidentLocation} onChange={e => setIncidentLocation(e.target.value)} placeholder="Office, site, or online channel" /></label></div>
       <label className="block text-sm font-medium">What happened?
         <textarea className={`${input} mt-1 min-h-32`} maxLength={2000} value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Describe dates, places and evidence…" />
       </label>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={anon} onChange={(e) => setAnon(e.target.checked)} /> Keep my identity hidden from the accused</label>
-      <button className={btn} disabled={!accused || desc.trim().length < 10} onClick={submit}>Submit report</button>
+      <Button disabled={!valid} onClick={submit}>Submit report</Button>
       <p className="text-xs text-muted-foreground">You'll get a case code to track your report.</p>
     </div>
   );
@@ -242,26 +254,30 @@ function ApproverQueue({ onOpen }: { onOpen: (c: string) => void }) {
 function CaseModal({ code, onClose }: { code: string; onClose: () => void }) {
   const s = useStore();
   const name = useName();
-  const me = s.me!;
+  const me = s.me;
   const c = s.cases.find((x) => x.code === code);
   const [text, setText] = useState("");
   const [penalty, setPenalty] = useState("Written warning");
-  if (!c) return null;
+  if (!c || !me) return null;
   const isHR = me.role === "hr", isApprover = me.role === "approver";
   const isAccused = me.id === c.accusedId;
   const canSeeReporter = isHR || isApprover || me.id === c.reporterId || !c.anonymous;
-  const visibleDocs = c.docs.filter((d) => d.status === "approved" || isHR || isApprover || d.by === me.id);
+  const visibleDocs = visibleDocuments(c, me);
   const pending = c.docs.some((d) => d.status === "pending");
   const log = (cs: Case, t: string): Case => ({ ...cs, log: [...cs.log, { at: stamp(), text: t }] });
 
   const addDoc = (kind: DocKind, status: "pending" | "approved", nextStatus?: Case["status"]) => {
     if (text.trim().length < 5) return;
+    if (kind === "NTE" && (!isHR || !canDraftNTE(c))) return;
+    if (kind === "NOD" && (!isHR || !canDraftNOD(c))) return;
+    if (kind === "Explanation" && (!isAccused || c.status !== "NTE Issued" || c.docs.some(d => d.kind === "Explanation"))) return;
     s.update((db) => patchCase(db, code, (cs) => log({ ...cs, status: nextStatus ?? cs.status, docs: [...cs.docs, { id: crypto.randomUUID(), kind, body: text.trim(), by: me.id, at: stamp(), status, penalty: kind === "NOD" ? penalty : undefined }] }, kind === "Explanation" ? "Explanation submitted" : `${kind} drafted — awaiting approval`)));
     setText("");
   };
   const decideReport = (ok: boolean) => s.update((db) => patchCase(db, code, (cs) => log({ ...cs, status: ok ? "Under Investigation" : "Rejected" }, ok ? "Report approved" : "Report rejected")));
   const decideDoc = (id: string, ok: boolean) => s.update((db) => patchCase(db, code, (cs) => {
-    const d = cs.docs.find((x) => x.id === id)!;
+    const d = cs.docs.find((x) => x.id === id);
+    if (!d || d.status !== "pending" || !isApprover) return cs;
     const status = ok ? (d.kind === "NTE" ? "NTE Issued" : d.kind === "NOD" ? "Closed" : cs.status) : cs.status;
     return log({ ...cs, status, docs: cs.docs.map((x) => (x.id === id ? { ...x, status: ok ? "approved" : "rejected" } : x)) }, `${d.kind} ${ok ? "approved and issued" : "rejected"}`);
   }));
@@ -282,6 +298,9 @@ function CaseModal({ code, onClose }: { code: string; onClose: () => void }) {
         <div className="grid grid-cols-2 gap-3 mt-5 text-sm">
           <Info label="Reported by">{canSeeReporter ? `${name(c.reporterId)}${c.anonymous ? " (anonymous)" : ""}` : "Anonymous"}</Info>
           <Info label="Person reported">{name(c.accusedId)}</Info>
+          <Info label="Subcategory">{c.subcategory ?? "Not specified"}</Info>
+          <Info label="Incident date">{c.incidentDate ? fmt(`${c.incidentDate}T12:00:00`) : "Not specified"}</Info>
+          <Info label="Incident location">{c.incidentLocation ?? "Not specified"}</Info>
         </div>
         {!isAccused || isHR || isApprover ? <p className="mt-4 text-sm bg-muted rounded-xl p-4">{c.description}</p> : null}
 
@@ -308,7 +327,9 @@ function CaseModal({ code, onClose }: { code: string; onClose: () => void }) {
           <div className="flex gap-2 mt-6"><button className={btn} onClick={() => decideReport(true)}>Approve report</button><button className={btnGhost} onClick={() => decideReport(false)}>Reject report</button></div>
         )}
 
-        {isHR && !pending && (c.status === "Under Investigation" || c.status === "Explanation Received" || c.status === "NTE Issued") && (
+        {isHR && c.status === "Under Investigation" && !c.reportReviewedAt && <ActionBox title="Review report"><Button onClick={() => s.update(db => patchCase(db, code, cs => log({ ...cs, reportReviewedAt: stamp() }, "Report reviewed by HR")))}>Mark report reviewed</Button></ActionBox>}
+        {isHR && c.status === "Explanation Received" && !c.explanationReviewedAt && <ActionBox title="Review written explanation"><Button onClick={() => s.update(db => patchCase(db, code, cs => log({ ...cs, explanationReviewedAt: stamp() }, "Explanation reviewed by HR")))}>Mark explanation reviewed</Button></ActionBox>}
+        {isHR && (canDraftNTE(c) || canDraftNOD(c)) && (
           <ActionBox title={c.status === "Under Investigation" ? "Draft Notice to Explain (NTE)" : "Draft Notice of Decision (NOD)"}>
             <textarea className={`${input} min-h-24`} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} placeholder="Write the notice…" />
             {c.status !== "Under Investigation" && (
@@ -316,18 +337,20 @@ function CaseModal({ code, onClose }: { code: string; onClose: () => void }) {
                 {["Cleared — no violation", "Verbal warning", "Written warning", "Suspension", "Termination"].map((p) => <option key={p}>{p}</option>)}
               </select>
             )}
-            <button className={btn} onClick={() => addDoc(c.status === "Under Investigation" ? "NTE" : "NOD", "pending")}>Send for approval</button>
+            <Button disabled={text.trim().length < 5} onClick={() => addDoc(c.status === "Under Investigation" ? "NTE" : "NOD", "pending")}>Send {c.status === "Under Investigation" ? "NTE" : "NOD"} for approval</Button>
           </ActionBox>
         )}
         {isHR && pending && <p className="text-sm text-muted-foreground mt-6">A notice is waiting for the approver.</p>}
+        {isHR && c.status === "NTE Issued" && <p className="mt-6 text-sm text-muted-foreground">Awaiting the reported person’s written explanation.</p>}
 
         {isAccused && c.status === "NTE Issued" && !c.docs.some((d) => d.kind === "Explanation") && (
           <ActionBox title="Submit your written explanation">
             <textarea className={`${input} min-h-24`} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} placeholder="Your side of the story…" />
-            <button className={btn} onClick={() => addDoc("Explanation", "approved", "Explanation Received")}>Submit explanation</button>
+            <Button disabled={text.trim().length < 5} onClick={() => addDoc("Explanation", "approved", "Explanation Received")}>Submit explanation</Button>
           </ActionBox>
         )}
 
+        <CaseChat report={c} />
         <h3 className="font-semibold mt-6 mb-2">Timeline</h3>
         <ul className="space-y-2 text-sm">{c.log.map((l, i) => <li key={i} className="flex justify-between"><span>{l.text}</span><span className="text-muted-foreground">{fmt(l.at)}</span></li>)}</ul>
       </div>

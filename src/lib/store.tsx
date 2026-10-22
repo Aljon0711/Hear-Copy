@@ -11,6 +11,9 @@ export type CaseStatus = "Pending Approval" | "Under Investigation" | "NTE Issue
 export type Case = {
   code: string; reporterId: string; accusedId: string; category: string; description: string;
   anonymous: boolean; status: CaseStatus; createdAt: string; docs: Doc[]; log: { at: string; text: string }[];
+  subcategory?: string; incidentDate?: string; incidentLocation?: string;
+  reportReviewedAt?: string; explanationReviewedAt?: string;
+  chat?: { participantIds: string[]; messages: { id: string; by: string; body: string; at: string }[] };
 };
 export type Invite = { email: string; name: string; at: string };
 
@@ -69,7 +72,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }}>{children}</C.Provider>
   );
 }
-export const useStore = () => useContext(C)!;
+export function useStore() {
+  const store = useContext(C);
+  if (!store) throw new Error("StoreProvider is required");
+  return store;
+}
 
 export const stamp = now;
 export function nextCode(cases: Case[]) {

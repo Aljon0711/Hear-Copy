@@ -12,3 +12,5 @@
 ## Application structure
 - Keep the public landing page at `/`, demo sign-in at `/signin`, and the registration entry at `/signup`; the shared public header keeps entry navigation consistent.
 - Public account registration remains informational while authentication is demo-only; do not imply the browser-local workspace is secure production authentication.
+- Keep demo workflow eligibility in `src/lib/workflow.ts` and test it independently; reports carry optional incident/review/chat fields so existing browser-local demo data stays compatible.
+- Case chat stores explicit participant IDs and is visible only to its participants in the demo UI; never automatically add the anonymous reporter.

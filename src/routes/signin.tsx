@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { ArrowUpRight, ArrowLeft, LockKeyhole } from "lucide-react";
+import { ArrowUpRight, LockKeyhole } from "lucide-react";
 import { PublicHeader } from "@/components/public-header";
 import { Button } from "@/components/ui/button";
 import { useStore, type Role } from "@/lib/store";
@@ -30,9 +30,8 @@ function SignIn() {
   return <div className="public-page min-h-screen bg-public-surface">
     <PublicHeader />
     <main className="mx-auto w-full max-w-[500px] px-6 pb-16 pt-12 md:pt-20">
-      <Link to="/" className="mb-10 inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-primary"><ArrowLeft className="size-3.5" />Back to Whistle</Link>
       <p className="text-xs font-semibold uppercase tracking-widest text-primary">Whistle workspace</p>
-      <h1 className="mt-4 text-4xl font-semibold leading-tight md:text-5xl">Welcome<br />back<span className="text-primary">.</span></h1>
+      <h1 className="mt-4 text-4xl font-semibold leading-tight md:text-5xl"><Link to="/" className="rounded-sm transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="Welcome back — return home">Welcome<br />back<span className="text-primary">.</span></Link></h1>
       <p className="mt-4 text-sm leading-6 text-muted-foreground">A place for your voice. A path to resolution.</p>
       <form className="mt-8" onSubmit={event => { event.preventDefault(); if (!selected) return; login(selected.id); navigate({ to: "/dashboard" }); }}>
         <fieldset><legend className="mb-3 text-sm font-medium">Your role</legend><div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-secondary p-1 sm:grid-cols-4">{roles.map(item => <Button key={item.value} type="button" variant={role === item.value ? "default" : "ghost"} className="h-10 px-2 text-xs shadow-none" aria-pressed={role === item.value} onClick={() => { setRole(item.value); setSelectedId(users.find(user => user.role === item.value)?.id ?? ""); }}>{item.label}</Button>)}</div></fieldset>
@@ -43,7 +42,7 @@ function SignIn() {
         <div className="mt-5 flex items-center gap-2 text-xs text-muted-foreground"><LockKeyhole className="size-3.5" />Password-free access for demo accounts</div>
         <Button type="submit" disabled={!selected} className="mt-7 h-12 w-full">Sign in as {roleLabel.toLowerCase()}<ArrowUpRight className="ml-auto" /></Button>
       </form>
-      <div className="mt-7 border-t border-border pt-5"><p className="text-xs leading-5 text-muted-foreground">Demo workspace only. Changes stay in this browser; please don’t submit real or sensitive information.</p><p className="mt-5 text-sm text-muted-foreground">New to Whistle? <Link to="/signup" className="font-semibold text-primary">Get started<ArrowUpRight className="ml-1 inline size-3.5" /></Link></p></div>
+      <div className="mt-7 border-t border-border pt-5"><p className="text-sm text-muted-foreground">New to Whistle? <Link to="/signup" className="font-semibold text-primary">Get started<ArrowUpRight className="ml-1 inline size-3.5" /></Link></p></div>
     </main>
   </div>;
 }
