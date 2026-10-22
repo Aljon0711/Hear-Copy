@@ -5,7 +5,7 @@ export type User = { id: string; name: string; email: string; role: Role; dept: 
 export type DocKind = "NTE" | "Explanation" | "NOD";
 export type Doc = {
   id: string; kind: DocKind; body: string; by: string; at: string;
-  status: "pending" | "approved" | "rejected"; penalty?: string;
+  status: "pending" | "approved" | "rejected"; penalty?: string | undefined;
 };
 export type CaseStatus = "Pending Approval" | "Under Investigation" | "NTE Issued" | "Explanation Received" | "Closed" | "Rejected";
 export type Case = {
