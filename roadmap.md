@@ -6,3 +6,5 @@
 - [x] Add a public landing page with a photographic hero.
 - [x] Add a reference-inspired sign-in page preserving all demo accounts, plus a sign-up entry page.
 - [x] Verify navigation and demo sign-in on desktop and mobile.
+- [x] Pin the dashboard side panels so only the middle column scrolls.
+- [x] Rename the product to "Hear." and hide visible scrollbars.
