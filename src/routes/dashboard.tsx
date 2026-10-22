@@ -11,9 +11,9 @@ import { canFileReport, canDraftNTE, canDraftNOD, visibleDocuments, reportCatego
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
     meta: [
-      { title: "Dashboard — Whistle" },
+      { title: "Dashboard — Hear." },
       { name: "description", content: "Manage whistleblower reports, NTEs and NODs." },
-      { property: "og:title", content: "Dashboard — Whistle" },
+      { property: "og:title", content: "Dashboard — Hear." },
       { property: "og:description", content: "Manage whistleblower reports, NTEs and NODs." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -66,7 +66,7 @@ function Dashboard() {
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
           <Link to="/dashboard" className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-xl bg-brand text-brand-foreground flex items-center justify-center"><Megaphone className="h-5 w-5" /></div>
-            <span className="font-bold text-lg">Whistle</span>
+            <span className="font-bold text-lg">Hear<span className="text-primary">.</span></span>
           </Link>
           <div className="flex items-center gap-3">
             <span className="hidden sm:inline text-xs font-medium px-2.5 py-1 rounded-full bg-card">{roleName[me.role]}</span>

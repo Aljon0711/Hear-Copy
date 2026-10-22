@@ -7,9 +7,9 @@ import workplace from "@/assets/workplace.jpg";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Whistle — Workplace Reporting" },
-      { name: "description", content: "Raise workplace concerns, track reports, and support a fair review process with Whistle." },
-      { property: "og:title", content: "Whistle — Workplace Reporting" },
+      { title: "Hear. Workplace Reporting" },
+      { name: "description", content: "Raise workplace concerns, track reports, and support a fair review process with Hear." },
+      { property: "og:title", content: "Hear. Workplace Reporting" },
       { property: "og:description", content: "Your voice matters. A clear path from workplace concerns to resolution." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -28,7 +28,7 @@ function Landing() {
         <div className="mx-auto max-w-7xl px-6 py-16 md:px-10 md:py-24">
           <div className="max-w-lg">
             <p className="mb-6 flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-primary"><span className="h-1.5 w-1.5 rounded-full bg-primary" />Workplace reporting, with purpose</p>
-            <h1 className="text-6xl font-semibold md:text-7xl">Whistle<span className="text-primary">.</span></h1>
+            <h1 className="text-6xl font-semibold md:text-7xl">Hear<span className="text-primary">.</span></h1>
             <h2 className="mt-5 max-w-sm text-3xl font-medium leading-tight md:text-4xl">Your voice matters.<br />Let it be heard.</h2>
             <p className="mt-6 max-w-sm text-base leading-7 text-muted-foreground">Raise a concern. Follow its progress. Help create a workplace built on respect and accountability.</p>
             <div className="mt-8 flex flex-wrap gap-3"><Button asChild size="lg" className="h-12"><Link to="/signup">Get started<ArrowUpRight /></Link></Button><Button asChild size="lg" variant="outline" className="h-12 bg-card/80"><Link to="/signin">Sign in<ArrowRight /></Link></Button></div>
@@ -42,6 +42,6 @@ function Landing() {
         </div>
       </section>
     </main>
-    <footer className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 py-7 text-xs text-muted-foreground md:px-10"><span>Whistle · Better workplaces, together.</span><span>Demo workspace · Not for real or sensitive reports</span></footer>
+    <footer className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 py-7 text-xs text-muted-foreground md:px-10"><span>Hear. Better workplaces, together.</span><span>Demo workspace · Not for real or sensitive reports</span></footer>
   </div>;
 }
