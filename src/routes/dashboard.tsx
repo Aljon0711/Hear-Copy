@@ -11,9 +11,9 @@ import { canFileReport, canDraftNTE, canDraftNOD, visibleDocuments, reportCatego
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
     meta: [
-      { title: "Dashboard — Whistle" },
+      { title: "Dashboard — Hear." },
       { name: "description", content: "Manage whistleblower reports, NTEs and NODs." },
-      { property: "og:title", content: "Dashboard — Whistle" },
+      { property: "og:title", content: "Dashboard — Hear." },
       { property: "og:description", content: "Manage whistleblower reports, NTEs and NODs." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -66,7 +66,7 @@ function Dashboard() {
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
           <Link to="/dashboard" className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-xl bg-brand text-brand-foreground flex items-center justify-center"><Megaphone className="h-5 w-5" /></div>
-            <span className="font-bold text-lg">Whistle</span>
+            <span className="font-bold text-lg">Hear<span className="text-primary">.</span></span>
           </Link>
           <div className="flex items-center gap-3">
             <span className="hidden sm:inline text-xs font-medium px-2.5 py-1 rounded-full bg-card">{roleName[me.role]}</span>
@@ -77,7 +77,7 @@ function Dashboard() {
       </header>
 
       <div className="w-full max-w-7xl mx-auto px-6 flex gap-8 flex-1 min-h-0 overflow-hidden">
-        <aside className="hidden md:flex flex-col w-48 shrink-0 py-8 space-y-1 overflow-y-auto overscroll-contain">
+        <aside className="hidden md:flex flex-col w-48 shrink-0 py-8 space-y-1 overflow-y-auto overscroll-contain no-scrollbar">
           {tabs[me.role].map((t) => (
             <button key={t.id} onClick={() => setTab(t.id)}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${tab === t.id ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:bg-card/60"}`}>
@@ -86,9 +86,9 @@ function Dashboard() {
           ))}
         </aside>
 
-        <main className="flex-1 min-w-0 py-8 overflow-y-auto overscroll-contain">
+        <main className="flex-1 min-w-0 py-8 overflow-y-auto overscroll-contain no-scrollbar">
           <h1 className="text-2xl font-semibold mb-6">{greet()} {me.name.split(" ")[0]}!</h1>
-          <div className="md:hidden flex gap-2 overflow-x-auto mb-4">
+          <div className="md:hidden flex gap-2 overflow-x-auto no-scrollbar mb-4">
             {tabs[me.role].map((t) => <button key={t.id} onClick={() => setTab(t.id)} className={tab === t.id ? btn : btnGhost}>{t.label}</button>)}
           </div>
           <div className="space-y-5 min-w-0">
@@ -119,7 +119,7 @@ function Dashboard() {
             </div>
           </div>
         </main>
-        <aside className="hidden lg:flex flex-col w-[280px] shrink-0 py-8 space-y-5 overflow-y-auto overscroll-contain">
+        <aside className="hidden lg:flex flex-col w-[280px] shrink-0 py-8 space-y-5 overflow-y-auto overscroll-contain no-scrollbar">
           <RightRail cases={cases} canFile={canFileReport(me)} isAdmin={me.role === "admin"} onFile={() => setTab("new")} onInvite={() => setTab("invite")} />
         </aside>
       </div>
@@ -293,7 +293,7 @@ function CaseModal({ code, onClose }: { code: string; onClose: () => void }) {
 
   return (
     <div className="fixed inset-0 z-50 bg-foreground/30 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="card-soft w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
+      <div className="card-soft w-full max-w-2xl max-h-[90vh] overflow-y-auto no-scrollbar p-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex justify-between items-start gap-4">
           <div>
             <div className="text-sm text-muted-foreground">{c.category} · filed {fmt(c.createdAt)}</div>

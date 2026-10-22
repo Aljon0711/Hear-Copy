@@ -7,9 +7,9 @@ import { useStore, type Role } from "@/lib/store";
 
 export const Route = createFileRoute("/signin")({
   head: () => ({ meta: [
-    { title: "Sign in — Whistle Workspace" },
-    { name: "description", content: "Enter the Whistle demo workspace as an employee, HR officer, system admin, or approver." },
-    { property: "og:title", content: "Sign in — Whistle Workspace" },
+    { title: "Sign in — Hear." },
+    { name: "description", content: "Enter the demo workspace as an employee, HR officer, system admin, or approver." },
+    { property: "og:title", content: "Sign in — Hear." },
     { property: "og:description", content: "Welcome back to your workplace reporting workspace." },
     { property: "og:type", content: "website" },
     { name: "twitter:card", content: "summary_large_image" },
@@ -30,7 +30,7 @@ function SignIn() {
   return <div className="public-page min-h-screen bg-public-surface">
     <PublicHeader />
     <main className="mx-auto w-full max-w-[500px] px-6 pb-16 pt-12 md:pt-20">
-      <p className="text-xs font-semibold uppercase tracking-widest text-primary">Whistle workspace</p>
+      <p className="text-xs font-semibold uppercase tracking-widest text-primary">Hear.</p>
       <h1 className="mt-4 text-4xl font-semibold leading-tight md:text-5xl"><Link to="/" className="rounded-sm transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="Welcome back — return home">Welcome<br />back<span className="text-primary">.</span></Link></h1>
       <p className="mt-4 text-sm leading-6 text-muted-foreground">A place for your voice. A path to resolution.</p>
       <form className="mt-8" onSubmit={event => { event.preventDefault(); if (!selected) return; login(selected.id); navigate({ to: "/dashboard" }); }}>
@@ -42,7 +42,7 @@ function SignIn() {
         <div className="mt-5 flex items-center gap-2 text-xs text-muted-foreground"><LockKeyhole className="size-3.5" />Password-free access for demo accounts</div>
         <Button type="submit" disabled={!selected} className="mt-7 h-12 w-full">Sign in as {roleLabel.toLowerCase()}<ArrowUpRight className="ml-auto" /></Button>
       </form>
-      <div className="mt-7 border-t border-border pt-5"><p className="text-sm text-muted-foreground">New to Whistle? <Link to="/signup" className="font-semibold text-primary">Get started<ArrowUpRight className="ml-1 inline size-3.5" /></Link></p></div>
+      <div className="mt-7 border-t border-border pt-5"><p className="text-sm text-muted-foreground">First time here? <Link to="/signup" className="font-semibold text-primary">Get started<ArrowUpRight className="ml-1 inline size-3.5" /></Link></p></div>
     </main>
   </div>;
 }

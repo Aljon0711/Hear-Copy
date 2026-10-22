@@ -79,9 +79,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Whistle — Safe Workplace Reporting" },
+      { title: "Hear. Safe Workplace Reporting" },
       { name: "description", content: "Confidential whistleblower reporting with NTE and NOD workflows." },
-      { property: "og:title", content: "Whistle — Safe Workplace Reporting" },
+      { property: "og:title", content: "Hear. Safe Workplace Reporting" },
       { property: "og:description", content: "Confidential whistleblower reporting with NTE and NOD workflows." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
