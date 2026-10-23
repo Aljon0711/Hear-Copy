@@ -5,8 +5,9 @@ import {
 } from "lucide-react";
 import { useStore, nextCode, patchCase, stamp, type Case, type DocKind, type Role } from "@/lib/store";
 import { Button } from "@/components/ui/button";
-import { CaseChat } from "@/components/case-chat";
-import { canFileReport, canDraftNTE, canDraftNOD, visibleDocuments, reportCategories } from "@/lib/workflow";
+import { CaseChat, ReporterChat } from "@/components/case-chat";
+import { CaseDocuments } from "@/components/case-documents";
+import { canFileReport, canDraftNTE, canDraftNOD, visibleDocuments, reportCategories, makeApprover, canApproveReport, canApproveNotice, matchesCase, canViewChat } from "@/lib/workflow";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -46,9 +47,9 @@ function Dashboard() {
 
   const tabs: Record<Role, { id: string; label: string; icon: typeof Inbox }[]> = {
     admin: [{ id: "home", label: "Overview", icon: LayoutGrid }, { id: "invite", label: "Invite HR", icon: UserPlus }],
-    hr: [{ id: "home", label: "Dashboard", icon: LayoutGrid }, { id: "review", label: "Review reports", icon: FileText }, { id: "new", label: "File a report", icon: Plus }, { id: "search", label: "Track by code", icon: Search }, { id: "notices", label: "Notices to me", icon: Inbox }],
+    hr: [{ id: "home", label: "Dashboard", icon: LayoutGrid }, { id: "review", label: "Review reports", icon: FileText }, { id: "new", label: "File a report", icon: Plus }, { id: "search", label: "Track by code", icon: Search }, { id: "notices", label: "Notices to me", icon: Inbox }, { id: "approvers", label: "Approver accounts", icon: UserPlus }],
     employee: [{ id: "home", label: "Dashboard", icon: LayoutGrid }, { id: "new", label: "File a report", icon: Plus }, { id: "search", label: "Track by code", icon: Search }, { id: "notices", label: "Notices to me", icon: Inbox }],
-    approver: [{ id: "home", label: "Approval queue", icon: LayoutGrid }],
+    approver: [{ id: "home", label: "Approval queue", icon: LayoutGrid }, { id: "reports", label: "My reports", icon: FileText }, { id: "new", label: "File a report", icon: Plus }, { id: "search", label: "Track by code", icon: Search }, { id: "notices", label: "Notices to me", icon: Inbox }],
   };
 
   const cases = s.cases;
@@ -69,7 +70,7 @@ function Dashboard() {
             <span className="font-bold text-lg">Hear<span className="text-primary">.</span></span>
           </Link>
           <div className="flex items-center gap-3">
-            <span className="hidden sm:inline text-xs font-medium px-2.5 py-1 rounded-full bg-card">{roleName[me.role]}</span>
+            <span className="hidden sm:inline text-xs font-medium px-2.5 py-1 rounded-full bg-card">{roleName[me.role]}{me.role === "approver" && ` ${me.approverLevel ?? 1}`}</span>
             <button onClick={() => { s.logout(); nav({ to: "/" }); }} className="h-9 w-9 rounded-full bg-card flex items-center justify-center" aria-label="Sign out"><LogOut className="h-4 w-4" /></button>
             <div className="h-9 w-9 rounded-full bg-brand text-brand-foreground flex items-center justify-center text-sm font-bold">{me.name[0]}</div>
           </div>
@@ -105,13 +106,14 @@ function Dashboard() {
               </div>
               <div className="card-soft p-6">
                 {me.role === "admin" && (tab === "invite" ? <InviteHR /> : <UsersList />)}
-                {me.role === "approver" && <ApproverQueue onOpen={setOpen} />}
                 {canFileReport(me) && (
                   tab === "new" ? <NewReport onDone={(code) => { setTab("home"); setOpen(code); }} /> :
                   tab === "search" ? <TrackCode onOpen={setOpen} /> :
                   tab === "notices" ? <CaseList title="Notices addressed to me" cases={cases.filter((c) => c.accusedId === me.id && c.docs.some((d) => d.status === "approved"))} onOpen={setOpen} /> :
+                  me.role === "hr" && tab === "approvers" ? <ApproverAccounts /> :
+                  me.role === "approver" && tab === "home" ? <ApproverQueue onOpen={setOpen} /> :
                   me.role === "hr" ? <CaseList title={tab === "review" ? "Reports for review" : "Dashboard"} cases={cases} onOpen={setOpen} showNames /> :
-                  <CaseList title="Dashboard" cases={cases.filter((c) => c.reporterId === me.id)} onOpen={setOpen} showAccused />
+                  <CaseList title={tab === "reports" ? "My reports" : "Dashboard"} cases={cases.filter((c) => c.reporterId === me.id || canViewChat(c, me))} onOpen={setOpen} showAccused />
                 )}
               </div>
             <div className="lg:hidden space-y-5">
@@ -241,20 +243,22 @@ function TrackCode({ onOpen }: { onOpen: (c: string) => void }) {
 }
 
 function ApproverQueue({ onOpen }: { onOpen: (c: string) => void }) {
-  const { cases } = useStore();
+  const { cases, me } = useStore();
+  const [query, setQuery] = useState("");
   const name = useName();
-  const reports = cases.filter((c) => c.status === "Pending Approval");
-  const docs = cases.flatMap((c) => c.docs.filter((d) => d.status === "pending").map((d) => ({ c, d })));
+  const reports = cases.filter(c => me && canApproveReport(c, me) && matchesCase(c, query));
+  const docs = cases.filter(c => me && canApproveNotice(c, me) && matchesCase(c, query)).flatMap((c) => c.docs.filter((d) => d.status === "pending").map((d) => ({ c, d })));
   return (
     <>
-      <CaseList title="Employee reports awaiting approval" cases={reports} onOpen={onOpen} showNames />
+      <label className="mb-5 block text-sm font-medium">Search approval queue<div className="relative mt-2"><Search className="absolute left-3 top-3 size-4 text-muted-foreground" /><input type="search" className={`${input} pl-9`} aria-label="Search approval queue" placeholder="Case code, category or keywords" value={query} onChange={e => setQuery(e.target.value)} /></div></label>
+      <CaseList title="Reports awaiting approval" cases={reports} onOpen={onOpen} showNames />
       <h2 className="font-semibold mt-8 mb-4">HR notices awaiting approval</h2>
       {docs.length === 0 && <p className="text-sm text-muted-foreground">Nothing pending.</p>}
       {docs.map(({ c, d }) => (
-        <button key={d.id} onClick={() => onOpen(c.code)} className="w-full text-left py-3 px-2 flex justify-between items-center hover:bg-muted/50 rounded-xl">
+        <Button key={d.id} variant="ghost" onClick={() => onOpen(c.code)} className="h-auto w-full whitespace-normal text-left py-3 px-2 flex justify-between items-center">
           <div><div className="font-medium">{d.kind} · {c.code}</div><div className="text-sm text-muted-foreground">Drafted by {name(d.by)} for {name(c.accusedId)}</div></div>
           <span className="text-xs font-medium px-3 py-1.5 rounded-lg bg-warn-soft text-warn">Review</span>
-        </button>
+        </Button>
       ))}
     </>
   );
@@ -283,25 +287,27 @@ function CaseModal({ code, onClose }: { code: string; onClose: () => void }) {
     s.update((db) => patchCase(db, code, (cs) => log({ ...cs, status: nextStatus ?? cs.status, docs: [...cs.docs, { id: crypto.randomUUID(), kind, body: text.trim(), by: me.id, at: stamp(), status, penalty: kind === "NOD" ? penalty : undefined }] }, kind === "Explanation" ? "Explanation submitted" : `${kind} drafted — awaiting approval`)));
     setText("");
   };
-  const decideReport = (ok: boolean) => s.update((db) => patchCase(db, code, (cs) => log({ ...cs, status: ok ? "Under Investigation" : "Rejected" }, ok ? "Report approved" : "Report rejected")));
+  const decideReport = (ok: boolean) => s.update((db) => patchCase(db, code, (cs) => !canApproveReport(cs, me) ? cs : log({ ...cs, status: ok ? "Under Investigation" : "Rejected" }, ok ? "Report approved" : "Report rejected")));
   const decideDoc = (id: string, ok: boolean) => s.update((db) => patchCase(db, code, (cs) => {
     const d = cs.docs.find((x) => x.id === id);
-    if (!d || d.status !== "pending" || !isApprover) return cs;
+    if (!d || d.status !== "pending" || !canApproveNotice(cs, me)) return cs;
     const status = ok ? (d.kind === "NTE" ? "NTE Issued" : d.kind === "NOD" ? "Closed" : cs.status) : cs.status;
     return log({ ...cs, status, docs: cs.docs.map((x) => (x.id === id ? { ...x, status: ok ? "approved" : "rejected" } : x)) }, `${d.kind} ${ok ? "approved and issued" : "rejected"}`);
   }));
 
   return (
     <div className="fixed inset-0 z-50 bg-foreground/30 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="card-soft w-full max-w-2xl max-h-[90vh] overflow-y-auto no-scrollbar p-6" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={`Case ${c.code}`} className="card-soft w-full max-w-5xl max-h-[90dvh] overflow-y-auto no-scrollbar p-5 md:p-6" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-5 flex justify-end"><Button variant="ghost" size="icon" onClick={onClose} aria-label="Close case"><X /></Button></div>
+        <div className="grid min-w-0 gap-6 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+        <section className="min-w-0" aria-label="Case details">
         <div className="flex justify-between items-start gap-4">
           <div>
             <div className="text-sm text-muted-foreground">{c.category} · filed {fmt(c.createdAt)}</div>
             <h2 className="text-xl font-semibold">{c.code}</h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <span className={`text-xs font-medium px-3 py-1.5 rounded-lg ${statusTone[c.status]}`}>{c.status}</span>
-            <button onClick={onClose} className="h-8 w-8 rounded-full bg-muted flex items-center justify-center" aria-label="Close"><X className="h-4 w-4" /></button>
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3 mt-5 text-sm">
@@ -313,27 +319,8 @@ function CaseModal({ code, onClose }: { code: string; onClose: () => void }) {
         </div>
         {!isAccused || isHR || isApprover ? <p className="mt-4 text-sm bg-muted rounded-xl p-4">{c.description}</p> : null}
 
-        <h3 className="font-semibold mt-6 mb-2">Documents</h3>
-        {visibleDocs.length === 0 && <p className="text-sm text-muted-foreground">No documents yet.</p>}
-        <div className="space-y-3">
-          {visibleDocs.map((d) => (
-            <div key={d.id} className="rounded-xl border border-border p-4">
-              <div className="flex justify-between text-sm">
-                <span className="font-semibold">{d.kind === "NTE" ? "Notice to Explain" : d.kind === "NOD" ? "Notice of Decision" : "Written Explanation"}</span>
-                <span className="text-muted-foreground">{d.status} · {fmt(d.at)}</span>
-              </div>
-              <p className="text-sm mt-2 whitespace-pre-wrap">{d.body}</p>
-              {d.penalty && <p className="text-sm mt-2"><b>Decision:</b> {d.penalty}</p>}
-              <p className="text-xs text-muted-foreground mt-2">By {name(d.by)}</p>
-              {isApprover && d.status === "pending" && (
-                <div className="flex gap-2 mt-3"><button className={btn} onClick={() => decideDoc(d.id, true)}>Approve</button><button className={btnGhost} onClick={() => decideDoc(d.id, false)}>Reject</button></div>
-              )}
-            </div>
-          ))}
-        </div>
-
-        {isApprover && c.status === "Pending Approval" && (
-          <div className="flex gap-2 mt-6"><button className={btn} onClick={() => decideReport(true)}>Approve report</button><button className={btnGhost} onClick={() => decideReport(false)}>Reject report</button></div>
+        {canApproveReport(c, me) && (
+          <div className="flex gap-2 mt-6"><Button onClick={() => decideReport(true)}>Approve report</Button><Button variant="secondary" onClick={() => decideReport(false)}>Reject report</Button></div>
         )}
 
         {isHR && c.status === "Under Investigation" && !c.reportReviewedAt && <ActionBox title="Review report"><Button onClick={() => s.update(db => patchCase(db, code, cs => log({ ...cs, reportReviewedAt: stamp() }, "Report reviewed by HR")))}>Mark report reviewed</Button></ActionBox>}
@@ -359,9 +346,13 @@ function CaseModal({ code, onClose }: { code: string; onClose: () => void }) {
           </ActionBox>
         )}
 
-        <CaseChat report={c} />
         <h3 className="font-semibold mt-6 mb-2">Timeline</h3>
-        <ul className="space-y-2 text-sm">{c.log.map((l, i) => <li key={i} className="flex justify-between"><span>{l.text}</span><span className="text-muted-foreground">{fmt(l.at)}</span></li>)}</ul>
+        <ul className="space-y-3 text-sm">{c.log.map((l, i) => <li key={i} className="flex flex-wrap justify-between gap-x-4 gap-y-1"><span className="min-w-0 break-words">{l.text}</span><span className="shrink-0 text-xs text-muted-foreground">{fmt(l.at)}</span></li>)}</ul>
+        <ReporterChat report={c} />
+        <CaseChat report={c} />
+        </section>
+        <CaseDocuments documents={visibleDocs} name={name} canApprove={canApproveNotice(c, me)} onDecide={decideDoc} />
+        </div>
       </div>
     </div>
   );
@@ -372,6 +363,23 @@ function Info({ label, children }: { label: string; children: ReactNode }) {
 }
 function ActionBox({ title, children }: { title: string; children: ReactNode }) {
   return <div className="mt-6 space-y-3 rounded-xl bg-accent/50 p-4"><div className="font-semibold text-sm">{title}</div>{children}</div>;
+}
+
+function ApproverAccounts() {
+  const s = useStore();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [level, setLevel] = useState<1 | 2>(1);
+  const [message, setMessage] = useState("");
+  const create = () => {
+    if (!s.me) return;
+    const account = makeApprover(s.me, s.users, name, email, level);
+    if (!account) { setMessage("Enter a full name and a unique, valid work email."); return; }
+    s.update(db => ({ ...db, users: [...db.users, account] }));
+    setMessage(`${account.name} was added as Approver ${level} and can sign in through Demo account.`);
+    setName(""); setEmail("");
+  };
+  return <div className="space-y-5"><h2 className="font-semibold">Approver accounts</h2><form className="max-w-md space-y-4" onSubmit={e => { e.preventDefault(); create(); }}><label className="block text-sm font-medium">Full name<input required minLength={2} maxLength={100} className={`${input} mt-1`} value={name} onChange={e => setName(e.target.value)} /></label><label className="block text-sm font-medium">Work email<input type="email" required maxLength={255} className={`${input} mt-1`} value={email} onChange={e => setEmail(e.target.value)} /></label><fieldset><legend className="mb-2 text-sm font-medium">Approver designation</legend><div className="flex gap-2">{([1, 2] as const).map(n => <Button key={n} type="button" variant={level === n ? "default" : "secondary"} aria-pressed={level === n} onClick={() => setLevel(n)}>Approver {n}</Button>)}</div></fieldset><Button type="submit"><UserPlus />Add approver</Button>{message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}</form><div className="divide-y divide-border">{s.users.filter(u => u.role === "approver").map(u => <div key={u.id} className="py-3"><div className="font-medium">{u.name} · Approver {u.approverLevel ?? 1}</div><p className="break-words text-sm text-muted-foreground">{u.email}</p></div>)}</div></div>;
 }
 
 function InviteHR() {
