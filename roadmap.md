@@ -8,3 +8,7 @@
 - [x] Verify navigation and demo sign-in on desktop and mobile.
 - [x] Pin the dashboard side panels so only the middle column scrolls.
 - [x] Rename the product to "Hear." and hide visible scrollbars.
+- [x] Add approver search and reporting, and HR-created Approver 1/2 accounts.
+- [x] Split case details and documents with one-document selection.
+- [x] Add reporter–HR chat and explicit HR-managed participants.
+- [x] Test new rules and verify account, reporting, documents and chat flows.

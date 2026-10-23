@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 export type Role = "admin" | "hr" | "employee" | "approver";
-export type User = { id: string; name: string; email: string; role: Role; dept: string };
+export type User = { id: string; name: string; email: string; role: Role; dept: string; approverLevel?: 1 | 2 };
 export type DocKind = "NTE" | "Explanation" | "NOD";
 export type Doc = {
   id: string; kind: DocKind; body: string; by: string; at: string;
@@ -14,6 +14,7 @@ export type Case = {
   subcategory?: string; incidentDate?: string; incidentLocation?: string;
   reportReviewedAt?: string; explanationReviewedAt?: string;
   chat?: { participantIds: string[]; messages: { id: string; by: string; body: string; at: string }[] };
+  reporterChat?: { participantIds: string[]; messages: { id: string; by: string; body: string; at: string }[] };
 };
 export type Invite = { email: string; name: string; at: string };
 
@@ -23,7 +24,7 @@ export const DEMO_USERS: User[] = [
   { id: "u3", name: "Ethan Cruz", email: "ethan@demo.com", role: "employee", dept: "Sales" },
   { id: "u4", name: "Mia Santos", email: "mia@demo.com", role: "employee", dept: "Finance" },
   { id: "u5", name: "Leo Garcia", email: "leo@demo.com", role: "employee", dept: "Operations" },
-  { id: "u6", name: "Paula Lim", email: "approver@demo.com", role: "approver", dept: "Legal" },
+  { id: "u6", name: "Paula Lim", email: "approver@demo.com", role: "approver", dept: "Legal", approverLevel: 1 },
 ];
 
 const now = () => new Date().toISOString();
