@@ -8,7 +8,7 @@ export function CaseDocuments({ documents, name, canApprove, onDecide }: { docum
   const [selectedId, setSelectedId] = useState("");
   const available = documents.filter(d => d.kind === kind);
   const selected = available.find(d => d.id === selectedId) ?? available.at(-1);
-  return <section aria-label="Case documents" className="min-w-0 border-t border-border pt-6 md:border-t-0 md:border-l md:pl-6 md:pt-0">
+  return <section aria-label="Case documents" className="min-h-0 min-w-0 overflow-hidden border-l border-border pl-5">
     <h3 className="flex items-center gap-2 font-semibold"><FileText className="size-4" />Documents</h3>
     <div className="mt-4 flex flex-wrap gap-1" aria-label="Document type">
       {(["NTE", "NOD", "Explanation"] as const).map(item => <Button key={item} size="sm" variant={kind === item ? "default" : "secondary"} aria-pressed={kind === item} onClick={() => { setKind(item); setSelectedId(""); }}>{item}</Button>)}

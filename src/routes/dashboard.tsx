@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { useStore, nextCode, patchCase, stamp, type Case, type DocKind, type Role } from "@/lib/store";
 import { Button } from "@/components/ui/button";
-import { CaseChat, ReporterChat } from "@/components/case-chat";
+import { CaseChat } from "@/components/case-chat";
 import { CaseDocuments } from "@/components/case-documents";
 import { canFileReport, canDraftNTE, canDraftNOD, visibleDocuments, reportCategories, makeApprover, canApproveReport, canApproveNotice, matchesCase, canViewChat } from "@/lib/workflow";
 
@@ -271,6 +271,8 @@ function CaseModal({ code, onClose }: { code: string; onClose: () => void }) {
   const c = s.cases.find((x) => x.code === code);
   const [text, setText] = useState("");
   const [penalty, setPenalty] = useState("Written warning");
+  const [caseView, setCaseView] = useState<"details" | "actions" | "timeline">("details");
+  const [timelinePage, setTimelinePage] = useState(0);
   if (!c || !me) return null;
   const isHR = me.role === "hr", isApprover = me.role === "approver";
   const isAccused = me.id === c.accusedId;
@@ -297,11 +299,11 @@ function CaseModal({ code, onClose }: { code: string; onClose: () => void }) {
 
   return (
     <div className="fixed inset-0 z-50 bg-foreground/30 flex items-center justify-center p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={`Case ${c.code}`} className="card-soft w-full max-w-5xl max-h-[90dvh] overflow-y-auto no-scrollbar p-5 md:p-6" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-5 flex justify-end"><Button variant="ghost" size="icon" onClick={onClose} aria-label="Close case"><X /></Button></div>
-        <div className="grid min-w-0 gap-6 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-        <section className="min-w-0" aria-label="Case details">
-        <div className="flex justify-between items-start gap-4">
+      <div role="dialog" aria-modal="true" aria-label={`Case ${c.code}`} className="card-soft flex h-[94dvh] w-full max-w-[1500px] min-w-0 flex-col overflow-hidden p-4" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex shrink-0 items-center justify-between border-b border-border pb-2"><span className="text-sm font-semibold">Case workspace</span><Button variant="ghost" size="icon" onClick={onClose} aria-label="Close case"><X /></Button></div>
+        <div className="grid min-h-0 min-w-0 flex-1 gap-5 grid-cols-[minmax(270px,1.1fr)_minmax(240px,1fr)_minmax(280px,1fr)] overflow-x-auto no-scrollbar">
+        <section className="min-h-0 min-w-0 overflow-hidden" aria-label="Case details">
+        <div className="flex flex-wrap justify-between items-start gap-2">
           <div>
             <div className="text-sm text-muted-foreground">{c.category} · filed {fmt(c.createdAt)}</div>
             <h2 className="text-xl font-semibold">{c.code}</h2>
@@ -310,7 +312,9 @@ function CaseModal({ code, onClose }: { code: string; onClose: () => void }) {
             <span className={`text-xs font-medium px-3 py-1.5 rounded-lg ${statusTone[c.status]}`}>{c.status}</span>
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-3 mt-5 text-sm">
+        <div className="my-3 flex gap-1"><Button size="sm" variant={caseView === "details" ? "default" : "secondary"} onClick={() => setCaseView("details")}>Details</Button><Button size="sm" variant={caseView === "actions" ? "default" : "secondary"} onClick={() => setCaseView("actions")}>Review</Button><Button size="sm" variant={caseView === "timeline" ? "default" : "secondary"} onClick={() => setCaseView("timeline")}>Timeline</Button></div>
+        {caseView === "details" && <>
+        <div className="grid grid-cols-2 gap-2 text-sm">
           <Info label="Reported by">{canSeeReporter ? `${name(c.reporterId)}${c.anonymous ? " (anonymous)" : ""}` : "Anonymous"}</Info>
           <Info label="Person reported">{name(c.accusedId)}</Info>
           <Info label="Subcategory">{c.subcategory ?? "Not specified"}</Info>
@@ -318,6 +322,9 @@ function CaseModal({ code, onClose }: { code: string; onClose: () => void }) {
           <Info label="Incident location">{c.incidentLocation ?? "Not specified"}</Info>
         </div>
         {!isAccused || isHR || isApprover ? <p className="mt-4 text-sm bg-muted rounded-xl p-4">{c.description}</p> : null}
+        {isHR && pending && <p className="text-sm text-muted-foreground mt-4">A notice is waiting for the approver.</p>}
+        </>}
+        {caseView === "actions" && <>
 
         {canApproveReport(c, me) && (
           <div className="flex gap-2 mt-6"><Button onClick={() => decideReport(true)}>Approve report</Button><Button variant="secondary" onClick={() => decideReport(false)}>Reject report</Button></div>
@@ -345,13 +352,13 @@ function CaseModal({ code, onClose }: { code: string; onClose: () => void }) {
             <Button disabled={text.trim().length < 5} onClick={() => addDoc("Explanation", "approved", "Explanation Received")}>Submit explanation</Button>
           </ActionBox>
         )}
-
-        <h3 className="font-semibold mt-6 mb-2">Timeline</h3>
-        <ul className="space-y-3 text-sm">{c.log.map((l, i) => <li key={i} className="flex flex-wrap justify-between gap-x-4 gap-y-1"><span className="min-w-0 break-words">{l.text}</span><span className="shrink-0 text-xs text-muted-foreground">{fmt(l.at)}</span></li>)}</ul>
-        <ReporterChat report={c} />
-        <CaseChat report={c} />
+        </>}
+        {caseView !== "actions" && <><h3 className="font-semibold mt-4 mb-2">Timeline</h3>
+        <ul className="space-y-2 text-xs">{c.log.slice(timelinePage * 4, timelinePage * 4 + 4).map((l, i) => <li key={i} className="flex flex-wrap justify-between gap-x-3 gap-y-1"><span className="min-w-0 break-words">{l.text}</span><span className="shrink-0 text-muted-foreground">{fmt(l.at)}</span></li>)}</ul>
+        {c.log.length > 4 && <div className="mt-3 flex items-center gap-2"><Button size="sm" variant="secondary" disabled={timelinePage === 0} onClick={() => setTimelinePage(p => p - 1)} aria-label="Previous timeline page">‹</Button><span className="text-xs text-muted-foreground">{timelinePage + 1} / {Math.ceil(c.log.length / 4)}</span><Button size="sm" variant="secondary" disabled={(timelinePage + 1) * 4 >= c.log.length} onClick={() => setTimelinePage(p => p + 1)} aria-label="Next timeline page">›</Button></div>}</>}
         </section>
         <CaseDocuments documents={visibleDocs} name={name} canApprove={canApproveNotice(c, me)} onDecide={decideDoc} />
+        <CaseChat report={c} />
         </div>
       </div>
     </div>
