@@ -144,7 +144,7 @@ const statusTone: Record<CaseStatus, "blue" | "green" | "amber"> = {
   "Needs attention": "amber",
 };
 
-type Page = "home" | "signup" | "signin" | "track" | "workspace";
+export type Page = "home" | "signup" | "signin" | "track" | "workspace";
 const DEMO_TRACKING = { code: "HEAR-DEMO-01", token: "NORTHSTAR-01" };
 const mockInvites = [
   { code: "INVITE-EMPLOYEE", email: "employee@northstar.demo" },
@@ -1629,8 +1629,11 @@ export function CaseDialog({ item, onClose }: { item: CaseItem; onClose: () => v
   );
 }
 
-const rootElement = document.getElementById("root");
-if (!rootElement) throw new Error("Prototype root element was not found.");
-const root = createRoot(rootElement);
-root.render(<App />);
-import.meta.hot?.dispose(() => root.unmount());
+if (typeof document !== "undefined") {
+  const rootElement = document.getElementById("root");
+  if (rootElement) {
+    const root = createRoot(rootElement);
+    root.render(<App />);
+    import.meta.hot?.dispose(() => root.unmount());
+  }
+}

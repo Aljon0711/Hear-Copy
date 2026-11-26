@@ -5,23 +5,29 @@
 -- Account codes (stored without spaces):
 --   Employee  EMP-001
 --   HR        HR-001
---   Approver  APV-001
+--   Approver  APR-001
 --   Admin     ADM-001
--- Approver 1 is always APV-001, Approver 2 is always APV-002, and so on.
+-- Approver 1 is always APR-001, Approver 2 is always APR-002, and so on.
 -- The number is only a label. It is not a two-step approval chain.
 -- The reporter picks one approver for that report.
 --
 -- Passwords stay in Supabase Auth. These tables never store a password.
--- HR and approver invites land with must_change_password = true.
--- The first Auth user with no invite becomes the system admin (ADM-001).
--- Create that admin before inviting anyone.
+-- Get started has two paths, matching the UI:
+--   Register an organization → Auth metadata organization_name, full_name
+--     creates the organization and its system admin (ADM-001 for that org).
+--   Join with an invite → Auth metadata invite_code or the invited email,
+--     plus full_name and department. The person sets a password on that form.
 --
--- Employee sign-up fields are not final. Auth user metadata read today:
---   full_name, department
--- Add columns later when the sign-up form is decided.
+-- Each workplace case keeps a WB- code for signed-in tracking and a separate
+-- HEAR- code plus verification token for the public Track a case page.
+-- The reporter's identity is stored for HR and the assigned approver, and
+-- stays hidden from the accused.
 --
 -- Each account can keep one e-signature image and reuse it later.
 -- Replacing that image does not change a signature already placed on a case.
+--
+-- If an older copy of this file was already applied, do not run this file
+-- again. Run supabase/match-updated-ui.sql once instead.
 
 create extension if not exists pgcrypto with schema extensions;
 
@@ -38,6 +44,22 @@ create table public.case_code_counters (
   year int primary key,
   last_value int not null
 );
+
+create table public.tracking_code_counters (
+  year int primary key,
+  last_value int not null
+);
+
+create sequence public.invite_code_seq;
+
+create table public.organizations (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(trim(name)) between 2 and 120),
+  created_at timestamptz not null default now()
+);
+
+comment on table public.organizations is
+  'One row per workplace created from Register an organization.';
 
 create function public.format_code(prefix text, n bigint)
 returns text
@@ -67,18 +89,58 @@ begin
 end;
 $$;
 
+create function public.next_tracking_code()
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  y int := extract(year from now())::int;
+  n int;
+begin
+  insert into public.tracking_code_counters as c (year, last_value)
+  values (y, 1)
+  on conflict (year) do update
+    set last_value = c.last_value + 1
+  returning last_value into n;
+
+  return 'HEAR-' || y::text || '-' || lpad(n::text, 4, '0');
+end;
+$$;
+
+create function public.next_invite_code(p_role text)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  prefix text;
+begin
+  prefix := case p_role
+    when 'hr' then 'HR-INV-'
+    when 'approver' then 'APR-INV-'
+    else 'EMP-INV-'
+  end;
+  return prefix || extract(year from now())::text || '-' || lpad(nextval('public.invite_code_seq')::text, 3, '0');
+end;
+$$;
+
 -- ---------------------------------------------------------------------------
 -- Accounts
 -- ---------------------------------------------------------------------------
 
 create table public.profiles (
   id uuid primary key references auth.users (id) on delete restrict,
+  organization_id uuid not null references public.organizations (id),
   public_code text not null unique,
   role text not null check (role in ('admin', 'hr', 'employee', 'approver')),
   full_name text not null check (char_length(trim(full_name)) between 2 and 100),
   department text check (department is null or char_length(trim(department)) between 1 and 100),
+  position text check (position is null or char_length(trim(position)) between 1 and 80),
   approver_number int check (approver_number is null or approver_number > 0),
-  status text not null default 'active' check (status in ('active', 'disabled')),
+  status text not null default 'active' check (status in ('active', 'inactive')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   check (
@@ -91,16 +153,24 @@ create unique index profiles_approver_number_key
   on public.profiles (approver_number)
   where approver_number is not null;
 
+create index profiles_organization_id_idx on public.profiles (organization_id);
+
 comment on table public.profiles is
-  'Workplace accounts. public_code is the visible id (EMP-001, HR-001, APV-001, ADM-001).';
+  'Workplace accounts. public_code is the visible id (EMP-001, HR-001, APR-001, ADM-001).';
 comment on column public.profiles.approver_number is
-  'Assigned when HR adds an approver. 1 = Approver 1 = APV-001. Not an approval chain.';
+  'Assigned when an approver is invited. 1 = Approver 1 = APR-001. Not an approval chain.';
+comment on column public.profiles.status is
+  'active matches Active in the admin list. inactive matches Inactive.';
+comment on column public.profiles.position is
+  'Job position assigned by HR. Null means Unassigned.';
 
 create table public.profile_private (
   profile_id uuid primary key references public.profiles (id) on delete cascade,
   email text not null unique,
   must_change_password boolean not null default false,
   password_changed_at timestamptz,
+  email_notifications boolean not null default true,
+  in_app_notifications boolean not null default true,
   updated_at timestamptz not null default now()
 );
 
@@ -121,10 +191,12 @@ comment on table public.saved_signatures is
 
 create table public.account_invites (
   id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations (id),
   email text not null,
   full_name text not null check (char_length(trim(full_name)) between 2 and 100),
-  role text not null check (role in ('hr', 'approver')),
+  role text not null check (role in ('employee', 'hr', 'approver')),
   department text,
+  invite_code text not null,
   public_code text not null,
   approver_number int,
   status text not null default 'pending' check (status in ('pending', 'accepted', 'revoked', 'expired')),
@@ -135,10 +207,13 @@ create table public.account_invites (
   created_at timestamptz not null default now(),
   check (
     (role = 'approver' and approver_number is not null)
-    or (role = 'hr' and approver_number is null)
+    or (role in ('hr', 'employee') and approver_number is null)
   ),
   check (email = lower(email))
 );
+
+create unique index account_invites_invite_code_key
+  on public.account_invites (invite_code);
 
 create unique index account_invites_one_pending_email
   on public.account_invites (email)
@@ -152,7 +227,9 @@ create unique index account_invites_approver_number_key
   where approver_number is not null;
 
 comment on table public.account_invites is
-  'Admin invites HR. HR invites approvers. The number is reserved here, before the email is accepted.';
+  'Pending Activation is status pending. Active after acceptance is status accepted. Revoked stays revoked.';
+comment on column public.account_invites.invite_code is
+  'Code typed on Join with an invite, such as HR-INV-2026-001. The invited email also matches.';
 
 -- ---------------------------------------------------------------------------
 -- Reports, documents, chat
@@ -160,40 +237,68 @@ comment on table public.account_invites is
 
 create table public.reports (
   id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations (id),
   code text not null unique,
+  tracking_code text not null unique,
+  verification_token text not null,
+  subject text check (subject is null or char_length(trim(subject)) between 1 and 160),
   reporter_id uuid not null references public.profiles (id),
   accused_id uuid not null references public.profiles (id),
   assigned_approver_id uuid not null references public.profiles (id),
+  assigned_hr_id uuid references public.profiles (id),
+  investigator_id uuid references public.profiles (id),
+  conflict_hr_id uuid references public.profiles (id),
   category text not null check (char_length(trim(category)) between 1 and 80),
   subcategory text not null check (char_length(trim(subcategory)) between 1 and 80),
+  department text not null check (char_length(trim(department)) between 1 and 100),
   incident_date date not null,
+  incident_end_date date,
   incident_location text not null check (char_length(trim(incident_location)) between 1 and 200),
+  persons_involved text not null check (char_length(trim(persons_involved)) between 1 and 300),
+  source_of_knowledge text not null check (char_length(trim(source_of_knowledge)) between 1 and 80),
   description text not null check (char_length(description) between 10 and 2000),
   anonymous boolean not null default true,
   status text not null default 'Pending Approval' check (status in (
     'Pending Approval',
-    'Under Investigation',
+    'In review',
     'NTE Issued',
-    'Explanation Received',
-    'Closed',
-    'Rejected'
+    'Awaiting response',
+    'Needs attention',
+    'Resolved'
   )),
+  rejection_remarks text,
+  forwarded_to text,
+  handoff_status text check (
+    handoff_status is null
+    or handoff_status in ('Awaiting acknowledgment', 'Acknowledged')
+  ),
+  final_summary text,
   report_reviewed_at timestamptz,
   explanation_reviewed_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   check (reporter_id <> accused_id),
   check (assigned_approver_id <> reporter_id),
-  check (assigned_approver_id <> accused_id)
+  check (assigned_approver_id <> accused_id),
+  check (incident_end_date is null or incident_end_date >= incident_date)
 );
 
 comment on column public.reports.assigned_approver_id is
   'The approver the reporter picked. Only this approver can approve the report and its NTE or NOD.';
+comment on column public.reports.code is
+  'Signed-in case code, WB-2026-0001.';
+comment on column public.reports.tracking_code is
+  'Public Track a case code, HEAR-2026-0001. Used with verification_token.';
+comment on column public.reports.anonymous is
+  'The reporter is stored for HR and the assigned approver, and hidden from the accused.';
+comment on column public.reports.status is
+  'HR case status. Employee labels are a view of this: NTE issued, Closed when Resolved.';
 
 create index reports_reporter_id_idx on public.reports (reporter_id);
 create index reports_accused_id_idx on public.reports (accused_id);
 create index reports_assigned_approver_id_idx on public.reports (assigned_approver_id);
 create index reports_status_idx on public.reports (status);
+create index reports_organization_id_idx on public.reports (organization_id);
 
 create table public.case_documents (
   id uuid primary key default gen_random_uuid(),
@@ -282,7 +387,7 @@ begin
     else
       n := new.approver_number;
     end if;
-    new.public_code := public.format_code('APV', n);
+    new.public_code := public.format_code('APR', n);
   elsif new.role = 'admin' then
     n := nextval('public.admin_code_seq');
     new.public_code := public.format_code('ADM', n);
@@ -339,6 +444,7 @@ begin
     or new.public_code is distinct from old.public_code
     or new.approver_number is distinct from old.approver_number
     or new.status is distinct from old.status
+    or new.organization_id is distinct from old.organization_id
     or new.id is distinct from old.id
   then
     raise exception 'This account field cannot be changed here';
@@ -387,16 +493,23 @@ set search_path = public
 as $$
 declare
   inv public.account_invites%rowtype;
-  assigned_role text;
   assigned_name text;
   assigned_dept text;
+  org_name text;
+  org_id uuid;
+  v_invite_code text;
 begin
   perform pg_advisory_xact_lock(481516234);
 
+  v_invite_code := nullif(upper(trim(coalesce(new.raw_user_meta_data ->> 'invite_code', ''))), '');
+
   select * into inv
   from public.account_invites
-  where email = lower(new.email)
-    and status = 'pending'
+  where status = 'pending'
+    and (
+      (v_invite_code is not null and account_invites.invite_code = v_invite_code)
+      or email = lower(new.email)
+    )
   order by created_at
   limit 1
   for update;
@@ -407,20 +520,29 @@ begin
       raise exception 'This invite has expired. Ask for a new one.';
     end if;
 
+    assigned_name := nullif(trim(coalesce(new.raw_user_meta_data ->> 'full_name', inv.full_name)), '');
+    if assigned_name is null or char_length(assigned_name) < 2 then
+      assigned_name := inv.full_name;
+    end if;
+    assigned_dept := nullif(trim(coalesce(new.raw_user_meta_data ->> 'department', inv.department, '')), '');
+
     insert into public.profiles (
-      id, role, full_name, department, approver_number, public_code, status
+      id, organization_id, role, full_name, department, approver_number, public_code, status,
+      position
     ) values (
       new.id,
+      inv.organization_id,
       inv.role,
-      inv.full_name,
-      coalesce(inv.department, case inv.role when 'hr' then 'Human Resources' when 'approver' then 'Approvals' else null end),
+      assigned_name,
+      assigned_dept,
       inv.approver_number,
       inv.public_code,
-      'active'
+      'active',
+      case when inv.role = 'approver' then 'Approver' else null end
     );
 
     insert into public.profile_private (profile_id, email, must_change_password)
-    values (new.id, lower(new.email), true);
+    values (new.id, lower(new.email), false);
 
     update public.account_invites
     set status = 'accepted', accepted_at = now(), accepted_user_id = new.id
@@ -428,10 +550,9 @@ begin
     return new;
   end if;
 
-  if not exists (select 1 from public.profiles where role = 'admin') then
-    assigned_role := 'admin';
-  else
-    assigned_role := 'employee';
+  org_name := nullif(trim(coalesce(new.raw_user_meta_data ->> 'organization_name', '')), '');
+  if org_name is null or char_length(org_name) < 2 then
+    raise exception 'Register an organization or join with an invitation.';
   end if;
 
   assigned_name := nullif(trim(coalesce(new.raw_user_meta_data ->> 'full_name', '')), '');
@@ -442,13 +563,18 @@ begin
     assigned_name := 'New user';
   end if;
 
-  assigned_dept := nullif(trim(coalesce(new.raw_user_meta_data ->> 'department', '')), '');
+  insert into public.organizations (name) values (org_name) returning id into org_id;
 
-  insert into public.profiles (id, role, full_name, department, status)
-  values (new.id, assigned_role, assigned_name, assigned_dept, 'active');
+  insert into public.profiles (id, organization_id, role, full_name, status)
+  values (new.id, org_id, 'admin', assigned_name, 'active');
 
   insert into public.profile_private (profile_id, email, must_change_password)
   values (new.id, lower(new.email), false);
+
+  insert into public.organization_documents (organization_id, kind, title)
+  values
+    (org_id, 'code_of_conduct', 'Code of Conduct'),
+    (org_id, 'sanction_table', 'Sanction Table');
 
   return new;
 end;
@@ -591,6 +717,7 @@ as $$
     select 1
     from public.reports r
     where r.id = p_case_id
+      and r.organization_id = (select organization_id from public.profiles where id = auth.uid())
       and (
         public.is_hr()
         or r.reporter_id = auth.uid()
@@ -686,7 +813,7 @@ as $$
 declare
   v_name text := trim(p_full_name);
   v_email text := lower(trim(p_email));
-  v_code text;
+  v_org uuid;
   v_row public.account_invites;
 begin
   if auth.role() is distinct from 'service_role' then
@@ -695,7 +822,8 @@ begin
     end if;
   end if;
 
-  if not exists (select 1 from public.profiles where role = 'admin') then
+  select organization_id into v_org from public.profiles where id = auth.uid();
+  if v_org is null then
     raise exception 'Create the system admin account before inviting HR';
   end if;
   if char_length(v_name) < 2 or char_length(v_name) > 100 then
@@ -710,11 +838,22 @@ begin
     raise exception 'That email already has an account or a pending invite';
   end if;
 
-  v_code := public.format_code('HR', nextval('public.hr_code_seq'));
-
-  insert into public.account_invites (email, full_name, role, department, public_code, invited_by)
-  values (v_email, v_name, 'hr', 'Human Resources', v_code, auth.uid())
+  insert into public.account_invites (
+    organization_id, email, full_name, role, department, invite_code, public_code, invited_by
+  ) values (
+    v_org,
+    v_email,
+    v_name,
+    'hr',
+    null,
+    public.next_invite_code('hr'),
+    public.format_code('HR', nextval('public.hr_code_seq')),
+    auth.uid()
+  )
   returning * into v_row;
+
+  insert into public.audit_logs (organization_id, actor_id, action)
+  values (v_org, auth.uid(), 'Invited ' || v_name || ' as HR');
 
   return v_row;
 end;
@@ -729,6 +868,7 @@ as $$
 declare
   v_name text := trim(p_full_name);
   v_email text := lower(trim(p_email));
+  v_org uuid;
   v_number bigint;
   v_row public.account_invites;
 begin
@@ -738,6 +878,10 @@ begin
     end if;
   end if;
 
+  select organization_id into v_org from public.profiles where id = auth.uid();
+  if v_org is null then
+    raise exception 'HR account is missing an organization';
+  end if;
   if char_length(v_name) < 2 or char_length(v_name) > 100 then
     raise exception 'Enter the approver''s full name';
   end if;
@@ -750,20 +894,125 @@ begin
     raise exception 'That email already has an account or a pending invite';
   end if;
 
-  v_number := nextval('public.approver_code_seq');
+  loop
+    v_number := nextval('public.approver_code_seq');
+    exit when not exists (
+      select 1
+      from public.profiles
+      where approver_number = v_number
+         or public_code = public.format_code('APR', v_number)
+      union all
+      select 1
+      from public.account_invites
+      where approver_number = v_number
+         or public_code = public.format_code('APR', v_number)
+    );
+  end loop;
 
   insert into public.account_invites (
-    email, full_name, role, department, public_code, approver_number, invited_by
+    organization_id, email, full_name, role, department, invite_code, public_code, approver_number, invited_by
   ) values (
+    v_org,
     v_email,
     v_name,
     'approver',
-    'Approvals',
-    public.format_code('APV', v_number),
+    null,
+    public.next_invite_code('approver'),
+    public.format_code('APR', v_number),
     v_number,
     auth.uid()
   )
   returning * into v_row;
+
+  insert into public.audit_logs (organization_id, actor_id, action)
+  values (v_org, auth.uid(), 'Invited ' || v_name || ' as Approver ' || v_number::text);
+
+  return v_row;
+end;
+$$;
+
+create function public.invite_member(
+  p_full_name text,
+  p_email text,
+  p_role text,
+  p_department text default null
+)
+returns public.account_invites
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_name text := trim(p_full_name);
+  v_email text := lower(trim(p_email));
+  v_department text := nullif(trim(coalesce(p_department, '')), '');
+  v_org uuid;
+  v_caller_role text;
+  v_number bigint;
+  v_code text;
+  v_row public.account_invites;
+begin
+  if auth.role() is distinct from 'service_role' then
+    perform public.assert_ready();
+  end if;
+
+  select organization_id, role into v_org, v_caller_role
+  from public.profiles
+  where id = auth.uid() and status = 'active';
+
+  if v_org is null then
+    raise exception 'Sign in with an organization account first';
+  end if;
+  if p_role not in ('employee', 'hr', 'approver') then
+    raise exception 'Choose Employee, HR, or Approver';
+  end if;
+  if v_caller_role = 'admin' and p_role = 'approver' then
+    raise exception 'HR invites approvers';
+  end if;
+  if v_caller_role = 'hr' and p_role not in ('employee', 'hr', 'approver') then
+    raise exception 'HR can invite an employee, HR, or approver';
+  end if;
+  if v_caller_role not in ('admin', 'hr') and auth.role() is distinct from 'service_role' then
+    raise exception 'Only an admin or HR can invite a member';
+  end if;
+  if char_length(v_name) < 2 or char_length(v_name) > 100 then
+    raise exception 'Enter the member''s full name';
+  end if;
+  if v_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$' then
+    raise exception 'Enter a valid work email';
+  end if;
+  if exists (select 1 from public.profile_private where email = v_email)
+    or exists (select 1 from public.account_invites where email = v_email and status = 'pending')
+  then
+    raise exception 'That email already has an account or a pending invite';
+  end if;
+
+  if p_role = 'approver' then
+    v_number := nextval('public.approver_code_seq');
+    v_code := public.format_code('APR', v_number);
+  elsif p_role = 'hr' then
+    v_code := public.format_code('HR', nextval('public.hr_code_seq'));
+  else
+    v_code := public.format_code('EMP', nextval('public.employee_code_seq'));
+  end if;
+
+  insert into public.account_invites (
+    organization_id, email, full_name, role, department, invite_code, public_code, approver_number, invited_by
+  ) values (
+    v_org,
+    v_email,
+    v_name,
+    p_role,
+    v_department,
+    public.next_invite_code(p_role),
+    v_code,
+    v_number,
+    auth.uid()
+  )
+  returning * into v_row;
+
+  insert into public.audit_logs (organization_id, actor_id, action)
+  values (v_org, auth.uid(), 'Invited ' || v_name || ' as ' || p_role);
 
   return v_row;
 end;
@@ -792,6 +1041,11 @@ begin
     end if;
     if v_row.role = 'approver' and (not public.is_hr() or not public.password_ready()) then
       raise exception 'Only HR can revoke an approver invite';
+    end if;
+    if v_row.role = 'employee' and not (
+      (public.is_hr() or public.is_admin()) and public.password_ready()
+    ) then
+      raise exception 'Only HR or an admin can revoke an employee invite';
     end if;
   end if;
 
@@ -890,6 +1144,11 @@ create function public.file_report(
   p_incident_date date,
   p_incident_location text,
   p_description text,
+  p_department text,
+  p_persons_involved text,
+  p_source_of_knowledge text,
+  p_incident_end_date date default null,
+  p_subject text default null,
   p_anonymous boolean default true
 )
 returns public.reports
@@ -902,11 +1161,17 @@ declare
   v_location text := trim(p_incident_location);
   v_category text := trim(p_category);
   v_subcategory text := trim(p_subcategory);
+  v_department text := trim(p_department);
+  v_persons text := trim(p_persons_involved);
+  v_source text := trim(p_source_of_knowledge);
+  v_subject text := nullif(trim(coalesce(p_subject, '')), '');
+  v_org uuid;
   v_row public.reports;
 begin
   perform public.assert_ready();
 
-  if not public.can_file() then
+  select organization_id into v_org from public.profiles where id = auth.uid();
+  if not public.can_file() or v_org is null then
     raise exception 'Your role cannot file a report';
   end if;
   if p_accused_id = auth.uid() then
@@ -915,8 +1180,9 @@ begin
   if not exists (
     select 1 from public.profiles
     where id = p_accused_id
+      and organization_id = v_org
       and status = 'active'
-      and role in ('employee', 'hr', 'approver')
+      and role in ('employee', 'hr', 'approver', 'admin')
   ) then
     raise exception 'Choose a person you can report';
   end if;
@@ -925,6 +1191,7 @@ begin
     from public.profiles p
     join public.profile_private pv on pv.profile_id = p.id
     where p.id = p_assigned_approver_id
+      and p.organization_id = v_org
       and p.role = 'approver'
       and p.status = 'active'
       and pv.must_change_password = false
@@ -936,26 +1203,45 @@ begin
   if char_length(v_category) < 1 or char_length(v_subcategory) < 1 then
     raise exception 'Choose a category and subcategory';
   end if;
+  if char_length(v_department) < 1 or char_length(v_department) > 100 then
+    raise exception 'Choose a department';
+  end if;
   if p_incident_date is null or char_length(v_location) < 1 or char_length(v_location) > 200 then
     raise exception 'Enter the incident date and location';
+  end if;
+  if p_incident_end_date is not null and p_incident_end_date < p_incident_date then
+    raise exception 'The incident end date cannot be before the start date';
+  end if;
+  if char_length(v_persons) < 1 or char_length(v_source) < 1 then
+    raise exception 'Enter the people involved and how you learned about it';
   end if;
   if char_length(v_description) < 10 or char_length(v_description) > 2000 then
     raise exception 'Describe what happened in 10 to 2000 characters';
   end if;
 
   insert into public.reports (
-    code, reporter_id, accused_id, assigned_approver_id,
-    category, subcategory, incident_date, incident_location,
+    organization_id, code, tracking_code, verification_token, subject,
+    reporter_id, accused_id, assigned_approver_id,
+    category, subcategory, department, incident_date, incident_end_date,
+    incident_location, persons_involved, source_of_knowledge,
     description, anonymous, status
   ) values (
+    v_org,
     public.next_case_code(),
+    public.next_tracking_code(),
+    upper(substr(encode(extensions.gen_random_bytes(5), 'hex'), 1, 10)),
+    coalesce(v_subject, v_category),
     auth.uid(),
     p_accused_id,
     p_assigned_approver_id,
     v_category,
     v_subcategory,
+    v_department,
     p_incident_date,
+    p_incident_end_date,
     v_location,
+    v_persons,
+    v_source,
     v_description,
     coalesce(p_anonymous, true),
     'Pending Approval'
@@ -963,6 +1249,8 @@ begin
   returning * into v_row;
 
   perform public.log_case_event(v_row.id, 'Report filed', auth.uid());
+  insert into public.audit_logs (organization_id, actor_id, action)
+  values (v_org, auth.uid(), 'Filed report ' || v_row.code);
   return v_row;
 end;
 $$;
@@ -993,7 +1281,8 @@ begin
   end if;
 
   update public.reports
-  set status = case when p_accept then 'Under Investigation' else 'Rejected' end
+  set status = case when p_accept then 'In review' else 'Needs attention' end,
+      rejection_remarks = case when p_accept then null else coalesce(rejection_remarks, 'Report was not approved') end
   where id = p_case_id
   returning * into v_row;
 
@@ -1021,7 +1310,7 @@ begin
   end if;
 
   select * into v_row from public.reports where id = p_case_id for update;
-  if not found or v_row.status <> 'Under Investigation' or v_row.report_reviewed_at is not null then
+  if not found or v_row.status <> 'In review' or v_row.report_reviewed_at is not null then
     raise exception 'This report is not ready for HR review';
   end if;
 
@@ -1050,7 +1339,7 @@ begin
   end if;
 
   select * into v_row from public.reports where id = p_case_id for update;
-  if not found or v_row.status <> 'Explanation Received' or v_row.explanation_reviewed_at is not null then
+  if not found or v_row.status <> 'In review' or v_row.explanation_reviewed_at is not null then
     raise exception 'This explanation is not ready for HR review';
   end if;
 
@@ -1100,14 +1389,14 @@ begin
   end if;
 
   if p_kind = 'NTE' then
-    if v_row.status <> 'Under Investigation' or v_row.report_reviewed_at is null then
+    if v_row.status <> 'In review' or v_row.report_reviewed_at is null then
       raise exception 'Review the report before drafting an NTE';
     end if;
     if p_penalty is not null then
       raise exception 'An NTE does not have a penalty';
     end if;
   else
-    if v_row.status <> 'Explanation Received' or v_row.explanation_reviewed_at is null then
+    if v_row.status <> 'In review' or v_row.explanation_reviewed_at is null then
       raise exception 'Review the explanation before drafting an NOD';
     end if;
     if not exists (
@@ -1161,17 +1450,17 @@ begin
   then
     raise exception 'You cannot decide this notice';
   end if;
-  if p_accept and v_doc.kind = 'NTE' and v_row.status <> 'Under Investigation' then
+  if p_accept and v_doc.kind = 'NTE' and v_row.status <> 'In review' then
     raise exception 'This notice can no longer be approved';
   end if;
-  if p_accept and v_doc.kind = 'NOD' and v_row.status <> 'Explanation Received' then
+  if p_accept and v_doc.kind = 'NOD' and v_row.status <> 'In review' then
     raise exception 'This notice can no longer be approved';
   end if;
 
   if p_accept and v_doc.kind = 'NTE' then
     v_next_status := 'NTE Issued';
   elsif p_accept and v_doc.kind = 'NOD' then
-    v_next_status := 'Closed';
+    v_next_status := 'Resolved';
   else
     v_next_status := v_row.status;
   end if;
@@ -1211,7 +1500,7 @@ begin
   end if;
 
   select * into v_row from public.reports where id = p_case_id for update;
-  if not found or v_row.accused_id <> auth.uid() or v_row.status <> 'NTE Issued' then
+  if not found or v_row.accused_id <> auth.uid() or v_row.status not in ('NTE Issued', 'Awaiting response') then
     raise exception 'You cannot submit an explanation for this report';
   end if;
   if exists (select 1 from public.case_documents where case_id = p_case_id and kind = 'Explanation') then
@@ -1223,7 +1512,7 @@ begin
   returning * into v_doc;
 
   update public.reports
-  set status = 'Explanation Received'
+  set status = 'In review'
   where id = p_case_id;
 
   perform public.log_case_event(p_case_id, 'Explanation submitted', auth.uid());
@@ -1252,7 +1541,7 @@ begin
   end if;
 
   select * into v_row from public.reports where id = p_case_id for update;
-  if not found or v_row.status in ('Closed', 'Rejected') then
+  if not found or v_row.status = 'Resolved' then
     raise exception 'This case is not open for chat';
   end if;
 
@@ -1321,7 +1610,7 @@ begin
   end if;
 
   select * into v_row from public.reports where id = p_case_id;
-  if not found or v_row.status in ('Closed', 'Rejected') then
+  if not found or v_row.status = 'Resolved' then
     raise exception 'This case is closed';
   end if;
 
@@ -1372,6 +1661,7 @@ as $$
   where public.password_ready()
     and p.role = 'approver'
     and p.status = 'active'
+    and p.organization_id = (select organization_id from public.profiles where id = auth.uid())
     and pv.must_change_password = false
     and p.id is distinct from auth.uid()
     and p.id is distinct from p_accused_id
@@ -1410,6 +1700,7 @@ begin
     from public.profiles p
     join public.profile_private pv on pv.profile_id = p.id
     where p.role = 'approver'
+      and p.organization_id = (select organization_id from public.profiles where id = auth.uid())
     union all
     select
       i.public_code,
@@ -1421,6 +1712,7 @@ begin
     from public.account_invites i
     where i.role = 'approver'
       and i.status = 'pending'
+      and i.organization_id = (select organization_id from public.profiles where id = auth.uid())
     order by 2;
 end;
 $$;
@@ -1441,6 +1733,7 @@ begin
     select *
     from public.account_invites
     where role = 'hr'
+      and organization_id = (select organization_id from public.profiles where id = auth.uid())
     order by created_at desc;
 end;
 $$;
@@ -1453,6 +1746,7 @@ select
   role,
   full_name,
   department,
+  position,
   approver_number,
   case
     when role = 'approver' then 'Approver ' || approver_number::text || ' — ' || full_name
@@ -1461,21 +1755,41 @@ select
 from public.profiles
 where public.password_ready()
   and status = 'active'
-  and role in ('employee', 'hr', 'approver')
+  and role in ('employee', 'hr', 'approver', 'admin')
+  and organization_id = (select organization_id from public.profiles where id = auth.uid())
   and id <> auth.uid();
 
 comment on view public.reportable_people is
-  'People who can be reported, including approvers. Admins and the signed-in user are left out.';
+  'People in the same organization who can be reported, including approvers and admins. The signed-in user is left out.';
 
 create view public.visible_reports
 with (security_barrier = true, security_invoker = false) as
 select
   r.id,
+  r.organization_id,
   r.code,
+  r.tracking_code,
+  case
+    when r.reporter_id = auth.uid()
+      or public.is_hr()
+      or r.assigned_approver_id = auth.uid()
+    then r.verification_token
+    else null
+  end as verification_token,
+  r.subject,
   r.category,
   r.subcategory,
+  r.department,
   r.incident_date,
+  r.incident_end_date,
   r.incident_location,
+  r.persons_involved,
+  r.source_of_knowledge,
+  r.assigned_hr_id,
+  r.investigator_id,
+  r.rejection_remarks,
+  r.handoff_status,
+  r.final_summary,
   case
     when r.accused_id = auth.uid()
       and not public.is_hr()
@@ -1529,6 +1843,288 @@ join public.reports r on r.id = e.case_id
 where public.can_view_case(r.id);
 
 -- ---------------------------------------------------------------------------
+-- Organization catalogs, evidence, and public tracking
+-- ---------------------------------------------------------------------------
+
+create table public.positions (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations (id) on delete cascade,
+  label text not null check (char_length(trim(label)) between 1 and 80),
+  created_at timestamptz not null default now(),
+  unique (organization_id, label)
+);
+
+comment on table public.positions is
+  'Positions HR can create and assign. An unassigned member has profiles.position null.';
+
+create table public.reference_items (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations (id) on delete cascade,
+  kind text not null check (kind in ('category', 'subcategory', 'department', 'location', 'source')),
+  label text not null check (char_length(trim(label)) between 1 and 80),
+  parent_id uuid references public.reference_items (id),
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  unique (organization_id, kind, label)
+);
+
+comment on table public.reference_items is
+  'Admin reference lists: Categories, Subcategories, Departments, Locations, and Sources of Knowledge.';
+
+create table public.organization_documents (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations (id) on delete cascade,
+  kind text not null check (kind in ('code_of_conduct', 'sanction_table')),
+  title text not null,
+  body text not null default '',
+  updated_at timestamptz not null default now(),
+  unique (organization_id, kind)
+);
+
+comment on table public.organization_documents is
+  'Code of Conduct and Sanction Table for one organization.';
+
+create table public.audit_logs (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations (id) on delete cascade,
+  actor_id uuid references public.profiles (id),
+  action text not null check (char_length(action) between 1 and 300),
+  created_at timestamptz not null default now()
+);
+
+create index audit_logs_organization_id_idx on public.audit_logs (organization_id, created_at desc);
+
+comment on table public.audit_logs is
+  'Admin audit log. One sentence per action.';
+
+create table public.case_evidence (
+  id uuid primary key default gen_random_uuid(),
+  case_id uuid not null references public.reports (id) on delete cascade,
+  file_name text not null check (char_length(trim(file_name)) between 1 and 200),
+  content_type text not null check (content_type in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp')),
+  file_bytes bytea not null,
+  uploaded_by uuid not null references public.profiles (id),
+  created_at timestamptz not null default now(),
+  check (octet_length(file_bytes) between 1 and 5242880)
+);
+
+create index case_evidence_case_id_idx on public.case_evidence (case_id);
+
+comment on table public.case_evidence is
+  'Optional PDF or image files attached to a report. Names are what the case screen lists.';
+
+create trigger organization_documents_touch
+  before update on public.organization_documents
+  for each row execute function public.touch_updated_at();
+
+create function public.add_case_evidence(
+  p_case_id uuid,
+  p_file_name text,
+  p_content_type text,
+  p_file_bytes bytea
+)
+returns public.case_evidence
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_row public.reports;
+  v_file public.case_evidence;
+  v_name text := trim(p_file_name);
+begin
+  perform public.assert_ready();
+  if not public.can_view_case(p_case_id) then
+    raise exception 'You cannot add evidence to this case';
+  end if;
+
+  select * into v_row from public.reports where id = p_case_id;
+  if v_row.reporter_id <> auth.uid() and not public.is_hr() then
+    raise exception 'Only the reporter or HR can attach evidence';
+  end if;
+  if p_content_type not in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp') then
+    raise exception 'Attach a PDF or an image';
+  end if;
+  if p_file_bytes is null or octet_length(p_file_bytes) < 1 or octet_length(p_file_bytes) > 5242880 then
+    raise exception 'Each file must be 5 MB or smaller';
+  end if;
+  if char_length(v_name) < 1 then
+    raise exception 'The file needs a name';
+  end if;
+
+  insert into public.case_evidence (case_id, file_name, content_type, file_bytes, uploaded_by)
+  values (p_case_id, v_name, p_content_type, p_file_bytes, auth.uid())
+  returning * into v_file;
+
+  perform public.log_case_event(p_case_id, 'Evidence added', auth.uid());
+  return v_file;
+end;
+$$;
+
+create function public.track_case(p_code text, p_token text)
+returns table (status text, summary text)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_status text;
+begin
+  select r.status into v_status
+  from public.reports r
+  where upper(r.tracking_code) = upper(trim(p_code))
+    and upper(r.verification_token) = upper(trim(p_token));
+
+  if not found then
+    return;
+  end if;
+
+  status := v_status;
+  summary := case v_status
+    when 'Pending Approval' then 'Case received and waiting for approval'
+    when 'In review' then 'Case received and in review'
+    when 'NTE Issued' then 'A notice was issued'
+    when 'Awaiting response' then 'Waiting for a response'
+    when 'Needs attention' then 'This case needs attention'
+    else 'This case is resolved'
+  end;
+  return next;
+end;
+$$;
+
+comment on function public.track_case(text, text) is
+  'Public Track a case lookup. Returns only a short status, never names or the write-up.';
+
+create function public.assign_position(p_profile_id uuid, p_position text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_org uuid;
+  v_label text := nullif(trim(coalesce(p_position, '')), '');
+begin
+  perform public.assert_ready();
+  if not public.is_hr() and not public.is_admin() then
+    raise exception 'Only HR can assign a position';
+  end if;
+  select organization_id into v_org from public.profiles where id = auth.uid();
+  if v_label is not null and lower(v_label) <> 'unassigned' then
+    if not exists (
+      select 1 from public.positions
+      where organization_id = v_org and label = v_label
+    ) then
+      raise exception 'Create that position first';
+    end if;
+  else
+    v_label := null;
+  end if;
+
+  update public.profiles
+  set position = v_label
+  where id = p_profile_id
+    and organization_id = v_org;
+
+  if not found then
+    raise exception 'That member is not in your organization';
+  end if;
+end;
+$$;
+
+create function public.create_position(p_label text)
+returns public.positions
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_org uuid;
+  v_label text := trim(p_label);
+  v_row public.positions;
+begin
+  perform public.assert_ready();
+  if not public.is_hr() and not public.is_admin() then
+    raise exception 'Only HR can create a position';
+  end if;
+  select organization_id into v_org from public.profiles where id = auth.uid();
+  insert into public.positions (organization_id, label)
+  values (v_org, v_label)
+  returning * into v_row;
+  return v_row;
+end;
+$$;
+
+create function public.save_reference_item(
+  p_kind text,
+  p_label text,
+  p_parent_id uuid default null,
+  p_active boolean default true
+)
+returns public.reference_items
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_org uuid;
+  v_label text := trim(p_label);
+  v_row public.reference_items;
+begin
+  perform public.assert_ready();
+  if not public.is_admin() then
+    raise exception 'Only a system admin can edit reference data';
+  end if;
+  if p_kind not in ('category', 'subcategory', 'department', 'location', 'source') then
+    raise exception 'Choose a reference list';
+  end if;
+  select organization_id into v_org from public.profiles where id = auth.uid();
+  if p_kind = 'subcategory' and p_parent_id is not null and not exists (
+    select 1 from public.reference_items
+    where id = p_parent_id and organization_id = v_org and kind = 'category'
+  ) then
+    raise exception 'A subcategory belongs to a category';
+  end if;
+
+  insert into public.reference_items (organization_id, kind, label, parent_id, active)
+  values (v_org, p_kind, v_label, p_parent_id, coalesce(p_active, true))
+  on conflict (organization_id, kind, label) do update
+    set parent_id = excluded.parent_id,
+        active = excluded.active
+  returning * into v_row;
+  return v_row;
+end;
+$$;
+
+create function public.save_organization_document(p_kind text, p_title text, p_body text)
+returns public.organization_documents
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_org uuid;
+  v_row public.organization_documents;
+begin
+  perform public.assert_ready();
+  if not public.is_admin() and not public.is_hr() then
+    raise exception 'Only HR or an admin can edit this document';
+  end if;
+  if p_kind not in ('code_of_conduct', 'sanction_table') then
+    raise exception 'Choose Code of Conduct or Sanction Table';
+  end if;
+  select organization_id into v_org from public.profiles where id = auth.uid();
+  insert into public.organization_documents (organization_id, kind, title, body)
+  values (v_org, p_kind, trim(p_title), coalesce(p_body, ''))
+  on conflict (organization_id, kind) do update
+    set title = excluded.title,
+        body = excluded.body
+  returning * into v_row;
+  return v_row;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
 -- Row security
 -- ---------------------------------------------------------------------------
 
@@ -1542,10 +2138,37 @@ alter table public.case_participants enable row level security;
 alter table public.case_messages enable row level security;
 alter table public.case_code_counters enable row level security;
 alter table public.saved_signatures enable row level security;
+alter table public.organizations enable row level security;
+alter table public.positions enable row level security;
+alter table public.reference_items enable row level security;
+alter table public.organization_documents enable row level security;
+alter table public.audit_logs enable row level security;
+alter table public.case_evidence enable row level security;
+alter table public.tracking_code_counters enable row level security;
+
+create function public.current_organization_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select organization_id from public.profiles where id = auth.uid();
+$$;
+
+create policy organizations_select on public.organizations
+  for select to authenticated
+  using (id = public.current_organization_id());
 
 create policy profiles_select on public.profiles
   for select to authenticated
-  using (status = 'active' or id = auth.uid() or public.is_hr() or public.is_admin());
+  using (
+    id = auth.uid()
+    or (
+      organization_id = public.current_organization_id()
+      and (status = 'active' or public.is_hr() or public.is_admin())
+    )
+  );
 
 create policy profiles_update_own on public.profiles
   for update to authenticated
@@ -1563,18 +2186,56 @@ create policy saved_signatures_select on public.saved_signatures
 create policy invites_select on public.account_invites
   for select to authenticated
   using (
-    (role = 'hr' and public.is_admin())
-    or (role = 'approver' and (public.is_hr() or public.is_admin()))
+    organization_id = (select organization_id from public.profiles where id = auth.uid())
+    and (
+      (role = 'hr' and public.is_admin())
+      or (role in ('approver', 'employee') and (public.is_hr() or public.is_admin()))
+      or (role = 'hr' and public.is_hr())
+    )
   );
 
 create policy reports_select on public.reports
   for select to authenticated
   using (
     public.password_ready()
+    and organization_id = (select organization_id from public.profiles where id = auth.uid())
     and (
       public.is_hr()
       or reporter_id = auth.uid()
       or assigned_approver_id = auth.uid()
+    )
+  );
+
+create policy positions_select on public.positions
+  for select to authenticated
+  using (organization_id = (select organization_id from public.profiles where id = auth.uid()));
+
+create policy reference_items_select on public.reference_items
+  for select to authenticated
+  using (organization_id = (select organization_id from public.profiles where id = auth.uid()));
+
+create policy organization_documents_select on public.organization_documents
+  for select to authenticated
+  using (organization_id = (select organization_id from public.profiles where id = auth.uid()));
+
+create policy audit_logs_select on public.audit_logs
+  for select to authenticated
+  using (
+    public.is_admin()
+    and organization_id = (select organization_id from public.profiles where id = auth.uid())
+  );
+
+create policy case_evidence_select on public.case_evidence
+  for select to authenticated
+  using (
+    public.can_view_case(case_id)
+    and (
+      uploaded_by = auth.uid()
+      or public.is_hr()
+      or exists (
+        select 1 from public.reports r
+        where r.id = case_id and r.assigned_approver_id = auth.uid()
+      )
     )
   );
 
@@ -1624,7 +2285,13 @@ grant select on
   public.case_events,
   public.case_participants,
   public.case_messages,
-  public.saved_signatures
+  public.saved_signatures,
+  public.organizations,
+  public.positions,
+  public.reference_items,
+  public.organization_documents,
+  public.audit_logs,
+  public.case_evidence
 to authenticated;
 
 grant select on public.reportable_people, public.visible_reports, public.case_timeline to authenticated;
@@ -1649,10 +2316,19 @@ $$;
 
 revoke all on function public.log_case_event(uuid, text, uuid) from authenticated;
 revoke all on function public.next_case_code() from authenticated;
+revoke all on function public.next_tracking_code() from authenticated;
+revoke all on function public.next_invite_code(text) from authenticated;
 revoke all on function public.format_code(text, bigint) from authenticated;
+
+grant execute on function public.track_case(text, text) to anon;
 revoke all on function public.assign_profile_code() from authenticated;
 revoke all on function public.handle_new_user() from authenticated;
 revoke all on function public.sync_auth_email() from authenticated;
+
+-- Auth inserts the login as supabase_auth_admin. That role must be allowed
+-- to run the trigger, or sign-up fails with "Database error saving new user".
+grant execute on function public.handle_new_user() to supabase_auth_admin;
+grant execute on function public.sync_auth_email() to supabase_auth_admin;
 revoke all on function public.protect_profile_fields() from authenticated;
 revoke all on function public.protect_private_fields() from authenticated;
 revoke all on function public.touch_updated_at() from authenticated;
